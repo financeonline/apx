@@ -15,7 +15,7 @@ import {
 import type { ImportType } from '@/modules/imports';
 import { fail, done, text } from '@/app/_lib/server-action';
 import type { ActionResult } from '@/components/action-result';
-import { startJobWorkerNow } from '@/app/_lib/start-job-worker';
+import { backgroundWorkerAvailable, startJobWorkerNow } from '@/app/_lib/start-job-worker';
 
 /**
  * The import wizard's writes (IMPORT_ENGINE.md §2–§12).
@@ -190,7 +190,7 @@ export async function commitBatchAction(
 
     // Only Netlify has the background worker; elsewhere (local development, tests) nothing would
     // drain the queue, so the commit runs in the request as before.
-    const queued = Boolean(process.env.NETLIFY) && (resume || (Number.isFinite(rows) && rows > QUEUED_COMMIT_ROWS));
+    const queued = backgroundWorkerAvailable() && (resume || (Number.isFinite(rows) && rows > QUEUED_COMMIT_ROWS));
     if (queued) {
       // The `import.commit_large` job runs the same commit in the background worker (fifteen
       // minutes), and it finishes a commit that was cut off part-way from where it stopped.

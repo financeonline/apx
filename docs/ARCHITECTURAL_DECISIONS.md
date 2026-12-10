@@ -3344,3 +3344,5 @@ Decision:
 3. A batch left `committing` shows "This file is being imported" and a **Finish importing** button, which queues the same job. `runImportOperation` carries on from the chunk where it stopped, and a chunk is never applied twice (the plan's design).
 
 Checked: `tsc`, `eslint`, the unit suite, every import integration suite, and a new case in `import-commit-large`: a commit cut off after one chunk is finished by the queued job (every row once, lock released), and a fresh large batch commits through the job.
+
+Addendum (2026-12-10): on the live site the background path never switched on. `NETLIFY` is set while Netlify builds, not while the site runs, so the Import action committed in the request; finishing the stuck russell-parry batch worked only because one step was left. The action now asks `backgroundWorkerAvailable()`: `URL` (set for functions at run time, as the scheduled `jobs-tick` relies on) and `CRON_SECRET`. Local development sets no `URL` and still commits in the request.
