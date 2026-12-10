@@ -15,6 +15,7 @@ import {
 import type { ImportType } from '@/modules/imports';
 import { fail, done, text } from '@/app/_lib/server-action';
 import type { ActionResult } from '@/components/action-result';
+import { startJobWorkerNow } from '@/app/_lib/start-job-worker';
 
 /**
  * The import wizard's writes (IMPORT_ENGINE.md §2–§12).
@@ -161,13 +162,21 @@ export async function confirmBatchAction(
   }
 }
 
+/**
+ * More rows than this commit on the job queue, not in the request (ADR-190). It matches the point
+ * where the commit stops fitting one transaction (`LIMITS.largeRows`): past it the commit is several
+ * transactions, each a round trip from the functions (US East) to the data (London), and on the live
+ * site a 526-row P&L ran past the 60-second limit of a request and was cut off between chunks.
+ */
+const QUEUED_COMMIT_ROWS = 400;
+
 export async function commitBatchAction(
   _previous: ActionResult | null,
   form: FormData,
 ): Promise<ActionResult> {
   const orgSlug = text(form, 'org_slug');
   let requestId: string | undefined;
-  let committed: number;
+  let landing: string;
   try {
     const ctx = await getAccessContext(orgSlug);
     requestId = ctx.requestId;
@@ -175,11 +184,30 @@ export async function commitBatchAction(
     assertCan(ctx, 'imports.review');
 
     const batchId = text(form, 'batch_id');
-    committed = (await commitImportBatch(ctx.db, batchId, requestId)).committed;
+    // Only chooses where the commit runs; both ways check the same permission and the same batch.
+    const rows = Number.parseInt(form.get('valid_rows')?.toString() ?? '', 10);
+    const resume = form.get('resume')?.toString() === '1';
 
-    revalidatePath(`/app/${orgSlug}/data/imports/${batchId}`);
-    revalidatePath(`/app/${orgSlug}/data/imports`);
-    revalidatePath(`/app/${orgSlug}/home`);
+    // Only Netlify has the background worker; elsewhere (local development, tests) nothing would
+    // drain the queue, so the commit runs in the request as before.
+    const queued = Boolean(process.env.NETLIFY) && (resume || (Number.isFinite(rows) && rows > QUEUED_COMMIT_ROWS));
+    if (queued) {
+      // The `import.commit_large` job runs the same commit in the background worker (fifteen
+      // minutes), and it finishes a commit that was cut off part-way from where it stopped.
+      await enqueueServerJob({ userId: ctx.userId, requestId }, {
+        organizationId: ctx.orgId, jobType: 'import.commit_large', payload: { batch_id: batchId },
+      });
+      await startJobWorkerNow(requestId);
+      revalidatePath(`/app/${orgSlug}/data/imports/${batchId}`);
+      revalidatePath(`/app/${orgSlug}/data/imports`);
+      landing = `/app/${orgSlug}/data/imports?importing=${Number.isFinite(rows) ? rows : 0}`;
+    } else {
+      const committed = (await commitImportBatch(ctx.db, batchId, requestId)).committed;
+      revalidatePath(`/app/${orgSlug}/data/imports/${batchId}`);
+      revalidatePath(`/app/${orgSlug}/data/imports`);
+      revalidatePath(`/app/${orgSlug}/home`);
+      landing = `/app/${orgSlug}/data/imports?imported=${committed}`;
+    }
   } catch (error) {
     // A commit-time duplicate collision comes back as a ConflictError with the rows already
     // re-flagged (§9.3), so the reviewer lands back on a screen that shows them. So does a report
@@ -189,9 +217,8 @@ export async function commitBatchAction(
   }
   // ADR-189: after a commit the reviewer goes to the imports list, not back to the review page. The
   // response to a server action carries the page it lands on, and re-rendering a review page of
-  // hundreds of rows in the same request as the commit pushed a 526-row P&L past the host's time
-  // limit: the commit landed but the browser got no answer and showed the error page.
-  redirect(`/app/${orgSlug}/data/imports?imported=${committed}`);
+  // hundreds of rows in the same request as the commit made the request slower still.
+  redirect(landing);
 }
 
 export async function rejectBatchAction(

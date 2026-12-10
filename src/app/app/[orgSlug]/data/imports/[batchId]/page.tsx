@@ -11,7 +11,7 @@ import { PageHeader, Card, CardBody, Badge, Banner, IconBadge } from '@/componen
 import { THead, TBody, TR, TD } from '@/components/ui/table';
 import { Table } from '@/components/ui/shadcn';
 import {
-  CommitControls, CompletenessAttestationForm, ConfirmationPrompt, DuplicateDecisions, SkipUnreadableRows,
+  CommitControls, CompletenessAttestationForm, ConfirmationPrompt, DuplicateDecisions, FinishImport, SkipUnreadableRows,
 } from './review-controls';
 import { AiReadingRequest, DocumentPageView, PageConfirmation, ReceiptReadingRequest, StatementBalancesForm } from './pdf-review';
 import { requirePermission } from '@/app/_lib/authz';
@@ -220,6 +220,13 @@ export default async function ReviewBatchPage({
           <Banner tone="info" title="This file has already been imported.">
             Its rows are part of your figures. If it was the wrong file, use Remove import on the{' '}
             <Link href={`/app/${orgSlug}/data/imports`} className="underline underline-offset-2">Imports list</Link>.
+          </Banner>
+        ) : review.batch.status === 'committing' ? (
+          <Banner tone="info" title="This file is being imported.">
+            A large file goes in a few hundred rows at a time, in the background; it usually takes a minute
+            or two. If this page still says so after a few minutes, the import was interrupted: finish it
+            here. It carries on from where it stopped, and nothing is imported twice.
+            <FinishImport orgSlug={orgSlug} batchId={batchId} />
           </Banner>
         ) : review.batch.status === 'awaiting_review' ? (
           <Banner tone="info" title="Check this file before it counts.">

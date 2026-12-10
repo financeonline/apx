@@ -3330,3 +3330,17 @@ Measured on the emulators with 85 ms added to every database call: the commit we
 Not done: committing on the job queue (`import.commit_large`) for these sizes. The queue drains on a schedule, so the reviewer would wait for figures; it stays for files beyond what a request can take. Moving the functions next to the data (Netlify Pro, London) would cut every round trip and remains the larger fix.
 
 Checked: `tsc`, `eslint`, the unit suite, the integration suites `import-commit-large` (chunked commit, crash between chunks, rollback, supersession), `import-month-columns`, `import-wizard` and the other import suites, and the review-to-import flow in a browser against the emulators.
+
+## ADR-190: On Netlify, a large import commits in the background worker
+
+Status: Accepted (2026-12-10). Follows ADR-189, which was not enough.
+
+Context: after ADR-189 the same 526-row P&L was imported again on the live site to test it. The request still failed, after about 50 seconds, and this time it was cut off between chunks: the batch stayed `committing` ("Importing") with the organisation's import lock held. Real commits from US East to Firestore in London are far slower than the emulator with added latency suggested, and a Next.js request on Netlify stops at 60 seconds. The job meant for this, `import.commit_large`, was never queued by anything, and its handler failed every time ("Not found"): it called the commit with the job's org-scoped server handle, which has no user, and the commit checks the reviewer's permission.
+
+Decision:
+
+1. On Netlify, Import on a batch of more than 400 importable rows (where the commit stops fitting one transaction, ADR-189) queues `import.commit_large` and starts the background worker `jobs-worker-background` at once (fifteen minutes; the five-minute `jobs-tick` is the fallback). The reviewer lands on the imports list: "N rows are being imported in the background … refresh this page". Smaller batches, and every batch off Netlify (local development, tests: nothing drains the queue there), still commit in the request.
+2. The handler runs the commit as the person who pressed Import (`userDb(requested_by)`), so the permission check and the audit trail are theirs.
+3. A batch left `committing` shows "This file is being imported" and a **Finish importing** button, which queues the same job. `runImportOperation` carries on from the chunk where it stopped, and a chunk is never applied twice (the plan's design).
+
+Checked: `tsc`, `eslint`, the unit suite, every import integration suite, and a new case in `import-commit-large`: a commit cut off after one chunk is finished by the queued job (every row once, lock released), and a fresh large batch commits through the job.
