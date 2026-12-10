@@ -200,6 +200,10 @@ export {
   extractReceipts, ReceiptExtractionSchema, ReceiptSchema, SUBMIT_RECEIPTS_TOOL, RECEIPT_PROMPT_VERSION,
   type ExtractReceiptsInput, type ExtractReceiptsResult, type ReceiptExtraction,
 } from './services/extract-receipts';
+export {
+  transcribeTable, TableTranscriptionSchema, SUBMIT_TABLE_TOOL, TRANSCRIBE_PROMPT_VERSION, TEXT_PART_LINES, CONTEXT_LINES,
+  type TranscribeInput, type TranscribeResult, type TableTranscription,
+} from './services/transcribe-table';
 
 export { TOOL_MODULES, toolModule } from './domain/tool-modules';
 export { OPENAI_EFFORTS, isOpenAiChatModel, isOpenAiReasoningModel } from './data/openai-client';

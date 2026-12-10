@@ -1,7 +1,7 @@
 /** Pure job types (DATABASE_ARCHITECTURE.md §9, ADR-043.3). */
 
 export type JobType =
-  | 'calculation.run' | 'document.extract' | 'import.commit_large' | 'alerts.evaluate'
+  | 'calculation.run' | 'document.extract' | 'import.commit_large' | 'import.ai_check' | 'alerts.evaluate'
   | 'org.purge' | 'report.render' | 'report.compose' | 'funding.assess' | 'ai.eval' | 'storage.cleanup_orphans'
   | 'snapshots.compact' | 'marketing.generate' | 'investment.generate';
 

@@ -67,6 +67,7 @@ export async function listBatches(
     extractionMethod: (r.extraction_method as ImportBatch['extractionMethod']) ?? 'csv',
     errorSummary: (r.error_summary as ImportBatch['errorSummary']) ?? null,
     extractionStats: (r.extraction_stats as ImportBatch['extractionStats']) ?? {},
+    aiCheck: (r.ai_check as ImportBatch['aiCheck']) ?? null,
     pageConfirmations: (r.page_confirmations as ImportBatch['pageConfirmations']) ?? {},
   }));
 }

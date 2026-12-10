@@ -377,6 +377,31 @@ export const functions: DbFunctions = {
       }, accountId);
   },
 
+  /**
+   * ADR-191: a stored file APX has no reader for, read by the model as a table. Like the other AI
+   * readings: the flag, the permission, the audit before anything is sent, and the batch becomes
+   * `pdf_claude`, so its rows are `inferred` and need their pages confirmed before they can commit.
+   */
+  async begin_ai_table_reading(db, args) {
+    requireServer(db);
+    const actorId = arg.str(args, 'p_actor');
+    const orgId = arg.req(args, 'p_org');
+    const batchId = arg.req(args, 'p_batch');
+    const documentId = arg.req(args, 'p_document');
+    await requireActorPermission(db, actorId, orgId, 'imports.create', 'imports.create required');
+    await aiReadingEnabled(db, orgId);
+    return beginReading(db, orgId, batchId, documentId, actorId!,
+      { ...EXTRACTION_STATS(1), kind: 'table' },
+      { document_id: documentId, batch_id: batchId, kind: 'table', file_sent: true },
+      (batch, doc) => {
+        const check = batch.ai_check as Data | null | undefined;
+        if (!(batch.status === 'failed' && batch.extraction_method === 'pdf_text' && check?.mode === 'read')) {
+          raise.conflict('only a file waiting to be read by AI can be read this way');
+        }
+        if (!doc || doc.status === 'quarantined') raise.conflict('this document cannot be read');
+      }, null);
+  },
+
   async charge_extraction_page(db, args) {
     requireServer(db);
     const actorId = arg.str(args, 'p_actor');
@@ -446,6 +471,42 @@ export const functions: DbFunctions = {
         pages_failed: ((stats.pages_failed as unknown[]) ?? []).map(Number).sort((a, b) => a - b),
         updated_at: nowIso(),
       });
+    });
+    return null;
+  },
+
+  /**
+   * ADR-191: the AI cross-check's record on its batch — queued at upload, running with what was sent
+   * (the `document.sent_to_ai` audit is written here, BEFORE anything leaves, as for every AI read),
+   * then done with the comparison, or failed/off with a reason. Never touches the batch's rows,
+   * status or figures: the check informs a reviewer, it decides nothing.
+   */
+  async record_ai_check(db, args) {
+    requireServer(db);
+    const actorId = arg.str(args, 'p_actor');
+    const orgId = arg.req(args, 'p_org');
+    const batchId = arg.req(args, 'p_batch');
+    const check = arg.obj(args, 'p_check');
+    const sending = args.p_sending === true;
+    await requireActorPermission(db, actorId, orgId, 'imports.create', 'imports.create required');
+    if (!['queued', 'running', 'done', 'failed', 'off'].includes(String(check.status))) {
+      raise.invalid('an AI check is queued, running, done, failed or off');
+    }
+    if (sending) await aiReadingEnabled(db, orgId);
+    await runTx(db, async (tx) => {
+      const ws = new WorkingSet(db.fs, txLoader(tx));
+      const ref = orgRow(db.fs, orgId, 'import_batches', batchId);
+      const batch = await ws.get(ref);
+      if (!batch) raise.notFound();
+      const at = nowIso();
+      ws.update(ref, { ai_check: { ...check, updated_at: at }, updated_at: at });
+      if (sending) {
+        auditInto(ws, orgId, consentStamp(actorId!, db.actor.kind === 'service' ? db.actor.scope : null), {
+          action: 'document.sent_to_ai', targetTable: 'source_documents', targetId: String(batch.source_document_id),
+          metadata: { document_id: batch.source_document_id, batch_id: batchId, kind: 'cross_check', file_sent: true },
+        });
+      }
+      ws.apply(tx);
     });
     return null;
   },

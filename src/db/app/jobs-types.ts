@@ -7,7 +7,7 @@ import 'server-only';
 
 /** `public.job_type_enum`. A value outside it failed the SQL call's type cast. */
 export const JOB_TYPES: ReadonlySet<string> = new Set([
-  'calculation.run', 'document.extract', 'import.commit_large', 'alerts.evaluate', 'org.purge',
+  'calculation.run', 'document.extract', 'import.commit_large', 'import.ai_check', 'alerts.evaluate', 'org.purge',
   'report.render', 'ai.eval', 'storage.cleanup_orphans', 'snapshots.compact', 'report.compose',
   'funding.assess', 'marketing.generate', 'investment.generate',
 ]);

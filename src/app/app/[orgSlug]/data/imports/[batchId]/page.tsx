@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { getAccessContext } from '@/modules/tenancy';
 import {
-  documentHasTextLayer, listExpenseAccounts, loadBatchReview, loadReportCompleteness, organizationFacts, type BatchIssueGroup,
+  documentHasTextLayer, listExpenseAccounts, loadBatchReview, loadReportCompleteness, organizationFacts, type AiCheck, type BatchIssueGroup,
 } from '@/modules/imports';
 import { PageHeader, Card, CardBody, Badge, Banner, IconBadge } from '@/components/ui/surfaces';
 import { THead, TBody, TR, TD } from '@/components/ui/table';
@@ -174,7 +174,11 @@ export default async function ReviewBatchPage({
   ]);
   const aiFlag = org.features.ai_pdf_extraction === true;
   const isReceipts = review.batch.importType === 'receipts';
-  const aiReadingOffered = !isReceipts && review.batch.status === 'failed' && review.batch.extractionMethod === 'pdf_text'
+  // ADR-191: a file the worker is reading with AI on its own (a PDF report, a scan, a photo).
+  const aiRead = review.batch.aiCheck?.mode === 'read' ? review.batch.aiCheck : null;
+  const aiReadWaiting = aiRead !== null && (aiRead.status === 'queued' || aiRead.status === 'running')
+    && review.batch.status === 'failed';
+  const aiReadingOffered = !isReceipts && aiRead === null && review.batch.status === 'failed' && review.batch.extractionMethod === 'pdf_text'
     && hasTextLayer === true && aiFlag;
   // ADR-150: a receipt photo or PDF waits here to be read; the reviewer names the expense account.
   const receiptWaiting = isReceipts && review.batch.status === 'failed' && review.batch.extractionMethod === 'pdf_text';
@@ -234,6 +238,8 @@ export default async function ReviewBatchPage({
             bottom. Nothing is in your figures until you do.
           </Banner>
         ) : null}
+
+        <AiCheckPanel check={review.batch.aiCheck ?? null} />
 
         {/*
           * Step 0F follow-up: what an imported trial balance or P&L report covers, per month. An owner
@@ -318,6 +324,11 @@ export default async function ReviewBatchPage({
         {receiptWaiting ? (
           <Banner tone="info" title="These receipts are stored and waiting to be read.">
             {review.batch.errorSummary?.message ?? 'Choose the expense account and ask APX to read them.'}
+          </Banner>
+        ) : aiReadWaiting ? (
+          <Banner tone="info" title="APX is reading this file with AI.">
+            Anthropic&apos;s AI is reading the table in this file. The rows will appear here for you to check
+            against the file before anything counts. It usually takes under a minute; refresh this page.
           </Banner>
         ) : review.batch.status === 'failed' ? (
           <Banner tone="danger" title="APX could not read this file.">
@@ -414,9 +425,21 @@ export default async function ReviewBatchPage({
                       <div className="flex min-w-0 flex-col gap-3">
                         <h3 className="text-sm font-medium text-ink">Page {page} · {pageRows.length} row{pageRows.length === 1 ? '' : 's'} read</h3>
                         <Table>
-                          <THead columns={isReceipts ? ['Receipt', 'Date', 'Who was paid', 'Total'] : ['Line', 'Date', 'Description', 'Amount', 'Balance']} />
+                          {aiRead !== null ? (
+                            // ADR-191: any table the AI read — a report, a list — in the same four columns.
+                            <THead columns={['Line', 'Name', 'Date or month', 'Amount']} />
+                          ) : (
+                            <THead columns={isReceipts ? ['Receipt', 'Date', 'Who was paid', 'Total'] : ['Line', 'Date', 'Description', 'Amount', 'Balance']} />
+                          )}
                           <TBody>
-                            {pageRows.map((row) => (
+                            {pageRows.map((row) => aiRead !== null ? (
+                              <TR key={row.id}>
+                                <TD className="tabular">{(row.sourceRef ?? '').replace(/^page:\d+;line:/, '')}</TD>
+                                <TD>{String(firstOf(row.mappedData, ['account', 'customer', 'supplier', 'counterparty', 'description']) ?? '')}</TD>
+                                <TD>{String(firstOf(row.mappedData, ['period_start', 'transaction_date', 'entry_date', 'issue_date']) ?? '')}</TD>
+                                <TD className="tabular">{String(firstOf(row.mappedData, ['amount', 'closing_balance', 'total_amount', 'debit', 'credit', 'money_in', 'money_out']) ?? '')}</TD>
+                              </TR>
+                            ) : (
                               <TR key={row.id}>
                                 <TD className="tabular">{(row.sourceRef ?? '').replace(/^page:\d+;line:/, '')}</TD>
                                 <TD>{String(row.mappedData?.transaction_date ?? row.mappedData?.entry_date ?? '')}</TD>
@@ -712,5 +735,81 @@ function IssueGroupRow({ group }: { group: BatchIssueGroup }) {
         {group.rowCount > group.examples.length ? ' and others' : ''}
       </p>
     </li>
+  );
+}
+
+/**
+ * ADR-191: the AI cross-check of this upload. The model read the same file; every figure APX read
+ * is compared with its reading. It informs the reviewer and decides nothing: what imports is what
+ * APX read from the file.
+ */
+/** The first of these mapped fields that holds a value. */
+function firstOf(mapped: Readonly<Record<string, unknown>> | null, keys: readonly string[]): unknown {
+  for (const key of keys) {
+    const value = mapped?.[key];
+    if (value !== null && value !== undefined && value !== '') return value;
+  }
+  return null;
+}
+
+function AiCheckPanel({ check }: { check: AiCheck | null }) {
+  // A file the AI READ (ADR-191) is shown page by page with its rows, not as a cross-check.
+  if (check === null || check.mode === 'read') return null;
+  if (check.status === 'queued' || check.status === 'running') {
+    return (
+      <Banner tone="info" title="AI is double-checking this file.">
+        Anthropic&apos;s AI is reading the same file so every figure can be compared with what APX read.
+        It usually takes under a minute; refresh this page to see the result.
+      </Banner>
+    );
+  }
+  if (check.status === 'off' || check.status === 'failed') {
+    return (
+      <Banner tone="info" title="The AI double-check was not done.">
+        {check.reason ?? 'The file could not be checked.'} This does not affect the import.
+      </Banner>
+    );
+  }
+  const compared = check.compared ?? 0;
+  const count = check.difference_count ?? 0;
+  if (count === 0) {
+    return (
+      <Banner tone="info" title={`AI double-check: all ${compared} figure${compared === 1 ? '' : 's'} match.`}>
+        Anthropic&apos;s AI read the same file and found the same figures as APX.
+      </Banner>
+    );
+  }
+  const shown = check.differences ?? [];
+  return (
+    <Banner tone="warn" title={`AI double-check: ${count} figure${count === 1 ? '' : 's'} read differently.`}>
+      <p>
+        Anthropic&apos;s AI read the same file and got a different answer for {count === 1 ? 'this figure' : 'these figures'}
+        {' '}({check.matched ?? 0} of {compared} matched). Open the original file and check{' '}
+        {count === 1 ? 'it' : 'them'} before you press Import. APX imports what it read from the file, not the AI&apos;s reading.
+      </p>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full text-left text-sm">
+          <thead>
+            <tr>
+              <th scope="col" className="py-1 pr-4 font-medium">Line</th>
+              <th scope="col" className="py-1 pr-4 font-medium">Column</th>
+              <th scope="col" className="py-1 pr-4 text-right font-medium">APX read</th>
+              <th scope="col" className="py-1 text-right font-medium">AI read</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((d, i) => (
+              <tr key={`${d.label}-${d.column}-${i}`} className="border-t border-border/60">
+                <td className="py-1 pr-4">{d.label || '—'}</td>
+                <td className="py-1 pr-4">{d.column || '—'}</td>
+                <td className="py-1 pr-4 text-right tabular-nums">{d.file ?? 'nothing'}</td>
+                <td className="py-1 text-right tabular-nums">{d.ai ?? 'nothing'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {count > shown.length ? <p className="mt-2">The first {shown.length} of {count} are listed.</p> : null}
+    </Banner>
   );
 }

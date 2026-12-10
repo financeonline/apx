@@ -10,10 +10,20 @@ import { log } from '@/core/logging';
  * the same shared secret. Anything that goes wrong here is only logged: the tick is the fallback, and
  * the job is already safely on the queue. Elsewhere (local development, tests) nothing is started.
  */
+/**
+ * Whether the background worker exists here. Netlify sets `URL` for functions at run time (the
+ * scheduled `jobs-tick` relies on it too); `NETLIFY` is a build-time variable only, and checking it
+ * kept the live site committing large imports in the request (ADR-190 addendum). Local development
+ * and tests set no `URL`, so they keep committing in the request, where nothing drains the queue.
+ */
+export function backgroundWorkerAvailable(): boolean {
+  return Boolean(process.env.URL && process.env.CRON_SECRET);
+}
+
 export async function startJobWorkerNow(requestId?: string): Promise<void> {
   const base = process.env.URL;
   const secret = process.env.CRON_SECRET;
-  if (!process.env.NETLIFY || !base || !secret) return;
+  if (!backgroundWorkerAvailable() || !base || !secret) return;
   try {
     const res = await fetch(`${base}/.netlify/functions/jobs-worker-background`, {
       method: 'POST',
