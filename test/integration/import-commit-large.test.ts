@@ -1,7 +1,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { setImportLimits, LIMITS } from '@/db/app/imports-exec';
 import { orgDoc, orgRow } from '@/db/schema';
-import { clientFor, createAuthUser, deleteOrg, fs, rpc as call, sqlstate } from './setup';
+import { enqueueServerJob } from '@/core/db';
+import { drainJobs, registerJobHandlers } from '@/modules/jobs';
+import { clientFor, createAuthUser, deleteOrg, drainUntilFinished, fs, rpc as call, sqlstate } from './setup';
 import { makeOrg, seedBankAccount, systemAccount } from './f-fixtures';
 import { clearTables, seedBatch, seedRows, where } from './i-fixtures';
 
@@ -94,6 +96,36 @@ describe('a large commit is planned, applied in chunks, and finished', () => {
     // And the organisation is free again.
     const after = await rpc('commit_import_batch', { p_batch: other });
     expect(after.error, after.error?.message).toBeNull();
+  });
+
+  it('ADR-190: the queued commit finishes a commit cut off between chunks, and commits a fresh one', async () => {
+    registerJobHandlers();
+    // What the live site did: the request ran out of time after some chunks were applied.
+    const batch = await bankBatch(40, 'qq');
+    setImportLimits({ crashAfterChunks: 1 });
+    expect((await rpc('commit_import_batch', { p_batch: batch })).error?.message).toContain('simulated crash');
+    setImportLimits({ crashAfterChunks: null });
+    expect(await status(batch)).toBe('committing');
+
+    // "Finish importing" queues the same commit; the worker carries on from the next chunk.
+    const job = await enqueueServerJob({ userId: ownerId, requestId: RUN }, {
+      organizationId: orgId, jobType: 'import.commit_large', payload: { batch_id: batch },
+    });
+    expect(await drainUntilFinished(drainJobs, job)).toBe('succeeded');
+    expect(await status(batch)).toBe('committed');
+    const accepted = await where(orgId, 'bank_transactions', { import_batch_id: batch });
+    expect(accepted, 'no row applied twice').toHaveLength(40);
+    expect(new Set(accepted.map((t) => t.import_row_id)).size).toBe(40);
+    expect((await lock()).holder_batch_id ?? null).toBeNull();
+
+    // A large file's Import button queues a commit that has not started at all.
+    const fresh = await bankBatch(30, 'qr');
+    const second = await enqueueServerJob({ userId: ownerId, requestId: RUN }, {
+      organizationId: orgId, jobType: 'import.commit_large', payload: { batch_id: fresh },
+    });
+    expect(await drainUntilFinished(drainJobs, second)).toBe('succeeded');
+    expect(await status(fresh)).toBe('committed');
+    expect(await where(orgId, 'bank_transactions', { import_batch_id: fresh })).toHaveLength(30);
   });
 
   it('rolls a large batch back the same way', async () => {

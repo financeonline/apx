@@ -166,6 +166,7 @@ export function CommitControls({
         <form action={commit} className="flex flex-wrap items-center gap-3">
           <input type="hidden" name="org_slug" value={orgSlug} />
           <input type="hidden" name="batch_id" value={batchId} />
+          <input type="hidden" name="valid_rows" value={validRows} />
           <SubmitButton pendingLabel="Importing…">
             Import {validRows} row{validRows === 1 ? '' : 's'}
           </SubmitButton>
@@ -194,6 +195,23 @@ export function CommitControls({
       </form>
       <ActionMessage state={rejectState} />
     </div>
+  );
+}
+
+/**
+ * A commit that was cut off part-way (ADR-190): its plan is kept, so it is finished, not started
+ * again. The button queues the same commit, which carries on from the chunk where it stopped.
+ */
+export function FinishImport({ orgSlug, batchId }: { orgSlug: string; batchId: string }) {
+  const [state, action] = useActionState(commitBatchAction, null);
+  return (
+    <form action={action} className="mt-3 flex flex-wrap items-center gap-3">
+      <input type="hidden" name="org_slug" value={orgSlug} />
+      <input type="hidden" name="batch_id" value={batchId} />
+      <input type="hidden" name="resume" value="1" />
+      <SubmitButton pendingLabel="Starting…">Finish importing</SubmitButton>
+      <ActionMessage state={state} />
+    </form>
   );
 }
 
