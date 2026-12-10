@@ -195,6 +195,7 @@ export function runPipeline(input: PipelineInput): PipelineResult {
     readonly raw: Record<string, string | null>;
     readonly mapped: Record<string, string | null>;
     readonly nonTabular: boolean;
+    readonly skipReason?: string;
     readonly hidden: boolean;
     readonly fieldCountMismatch: boolean;
     readonly accountValue: string | null;
@@ -318,6 +319,7 @@ export function runPipeline(input: PipelineInput): PipelineResult {
       raw,
       mapped,
       nonTabular,
+      ...(row.skipReason === undefined ? {} : { skipReason: row.skipReason }),
       hidden: row.hidden === true,
       fieldCountMismatch: row.cells.length !== table.columns.length && !nonTabular,
       accountValue,
@@ -430,7 +432,10 @@ export function runPipeline(input: PipelineInput): PipelineResult {
   const issuesByRow = new Map<number, RowIssue[]>();
   for (const s of staged) {
     const issues = validateRow(
-      { rowNumber: s.rowNumber, mapped: s.mapped, nonTabular: s.nonTabular, fieldCountMismatch: s.fieldCountMismatch },
+      {
+        rowNumber: s.rowNumber, mapped: s.mapped, nonTabular: s.nonTabular, fieldCountMismatch: s.fieldCountMismatch,
+        ...(s.skipReason === undefined ? {} : { skipReason: s.skipReason }),
+      },
       validationCtx,
       requiredFields,
     );
@@ -564,6 +569,8 @@ export function runPipeline(input: PipelineInput): PipelineResult {
     liabilityAccount: input.liabilityAccount,
     balancesRequired: input.balancesRequired,
     distinctMonths: new Set(committable.map((r) => (r.mapped[dateField] ?? '').slice(0, 7))).size,
+    // A report with one column per month spans months by design (§5, ADR-188).
+    isFanOut: table.monthColumns !== undefined,
   });
 
   const counts: Record<string, number> = {};

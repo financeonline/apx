@@ -12,6 +12,7 @@ import {
 import { isKnownHeader, storedNameKey, suggestCategory, suggestColumns } from '../domain/mapping';
 import { resolveBankSign, type BankAccountType } from '../domain/transforms/signs';
 import { runPipeline } from '../domain/pipeline';
+import { fanOutMonthColumns, MONTH_FANOUT_COLUMN_MAP } from '../domain/month-columns';
 import { parseCsv } from '../domain/parsers/csv';
 import { SCANNED_PDF_MESSAGE } from '../domain/parsers/pdf-scanned';
 import { parsePdfText } from '../domain/parsers/pdf-text';
@@ -426,8 +427,18 @@ export async function startImport(input: StartImportInput): Promise<StartImportR
   // on the same side of the upload as the parse, for the same reason (ADR-058.1). A PDF that
   // yielded no table is the exception: §5.3 and §5.5 say it is STORED, so the refusal comes after
   // the upload, with the document kept.
-  const table = parsed.kind === 'table' ? parsed.table : null;
-  const columnMap = table === null ? {} : (fromChecked?.columnMap ?? input.columnMap ?? proposeColumnMap(table, input.importType));
+  /*
+   * ADR-188: a P&L, balance sheet or trial balance exported "by month" — one line per account, one
+   * column per month — fans out to one row per account and month (§5 "Multi-period columns"). Read
+   * as it stood, it had no amount and no period column, and every figure was refused.
+   */
+  const fanned = parsed.kind === 'table' && fromChecked === null && targetFor(importType) === 'period_balances'
+    ? fanOutMonthColumns(parsed.table)
+    : null;
+  const table = fanned ?? (parsed.kind === 'table' ? parsed.table : null);
+  const columnMap = table === null ? {} : fanned !== null
+    ? { ...MONTH_FANOUT_COLUMN_MAP }
+    : (fromChecked?.columnMap ?? input.columnMap ?? proposeColumnMap(table, input.importType));
   const transforms = table === null ? {} : await resolveTransforms(db, organizationId, input, columnMap);
 
   const uploaded = await uploadDocument(
@@ -521,6 +532,13 @@ export async function startImport(input: StartImportInput): Promise<StartImportR
     bankAccountId: input.bankAccountId,
   });
 
+  if (fanned !== null && result.requiredConfirmations.includes('IMP-TB-012')) {
+    // One column per month holds that month's own figures, never a running total: the basis question
+    // has one true answer, so it is recorded rather than asked (ADR-188). Asked, its old default
+    // ("year-to-date") turned twelve months of figures into differences between them.
+    await recordBatchConfirmation(db, batchId, 'IMP-TB-012', { balance_basis: 'movement' }, requestId);
+  }
+
   if (checked !== undefined) {
     // R-2's question — does this list hold every invoice unpaid at its start? — has one true answer
     // for a single invoice, so it is recorded rather than asked (ADR-175).
@@ -533,7 +551,9 @@ export async function startImport(input: StartImportInput): Promise<StartImportR
     accountsCreated: created.accounts,
     counterpartiesCreated: created.counterparties,
     counts: result.counts,
-    requiredConfirmations: result.requiredConfirmations,
+    requiredConfirmations: fanned === null
+      ? result.requiredConfirmations
+      : result.requiredConfirmations.filter((code) => code !== 'IMP-TB-012'),
     columns: table.columns,
     columnMap,
     headerConfirmationRequired: table.headerConfirmationRequired === true,

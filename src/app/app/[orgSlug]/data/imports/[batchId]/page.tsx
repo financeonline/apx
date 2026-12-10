@@ -104,6 +104,9 @@ const CHOICES: Readonly<Record<string, {
   'IMP-TB-012': {
     name: 'balance_basis',
     label: 'Balance basis',
+    // ADR-188: nothing pre-selected. "Year-to-date" was the form's default, and saved unread it turned
+    // monthly figures into the differences between them.
+    explicit: true,
     options: [
       { value: 'cumulative', label: 'Year-to-date totals' },
       { value: 'movement', label: 'This period only' },
