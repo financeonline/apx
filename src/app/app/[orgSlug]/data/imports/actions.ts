@@ -167,6 +167,7 @@ export async function commitBatchAction(
 ): Promise<ActionResult> {
   const orgSlug = text(form, 'org_slug');
   let requestId: string | undefined;
+  let committed: number;
   try {
     const ctx = await getAccessContext(orgSlug);
     requestId = ctx.requestId;
@@ -174,15 +175,11 @@ export async function commitBatchAction(
     assertCan(ctx, 'imports.review');
 
     const batchId = text(form, 'batch_id');
-    const result = await commitImportBatch(ctx.db, batchId, requestId);
+    committed = (await commitImportBatch(ctx.db, batchId, requestId)).committed;
 
     revalidatePath(`/app/${orgSlug}/data/imports/${batchId}`);
+    revalidatePath(`/app/${orgSlug}/data/imports`);
     revalidatePath(`/app/${orgSlug}/home`);
-
-    return done(
-      `${result.committed} row${result.committed === 1 ? '' : 's'} imported. `
-      + 'Your figures are being recalculated.',
-    );
   } catch (error) {
     // A commit-time duplicate collision comes back as a ConflictError with the rows already
     // re-flagged (§9.3), so the reviewer lands back on a screen that shows them. So does a report
@@ -190,6 +187,11 @@ export async function commitBatchAction(
     revalidatePath(`/app/${orgSlug}/data/imports/${text(form, 'batch_id')}`);
     return fail(error, { requestId, action: 'imports.commit' });
   }
+  // ADR-189: after a commit the reviewer goes to the imports list, not back to the review page. The
+  // response to a server action carries the page it lands on, and re-rendering a review page of
+  // hundreds of rows in the same request as the commit pushed a 526-row P&L past the host's time
+  // limit: the commit landed but the browser got no answer and showed the error page.
+  redirect(`/app/${orgSlug}/data/imports?imported=${committed}`);
 }
 
 export async function rejectBatchAction(

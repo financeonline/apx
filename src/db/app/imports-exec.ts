@@ -54,14 +54,19 @@ import { prepareRecalcRequests } from './imports-recalc';
  */
 
 export const LIMITS = {
-  /** Batches with more rows than this plan durably from the start. */
-  largeRows: 1000,
+  /**
+   * Batches with more rows than this plan durably from the start (ADR-189). A committed row costs
+   * about six writes (the record, its unique key, its status event, two audit events and the row
+   * itself), so past ~400 rows the one transaction would pass `maxWrites` anyway: trying it first
+   * only ran the whole operation twice, every read a round trip to the database.
+   */
+  largeRows: 400,
   /** One transaction holds at most this many writes … */
   maxWrites: 2500,
   /** … and this much payload (Firestore's commit limit is 10 MiB). */
   maxBytes: 6_000_000,
   /** One plan chunk: at most this many documents and this many bytes (a document holds 1 MiB). */
-  chunkWrites: 400,
+  chunkWrites: 1000,
   chunkBytes: 700_000,
   /** Tests only: stop (as a crash would) after this many chunks have been applied. */
   crashAfterChunks: null as number | null,
