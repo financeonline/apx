@@ -20,8 +20,14 @@ export const dynamic = 'force-dynamic';
  * here rather than buried, because the moment somebody realises they imported the wrong month is
  * the moment they need it, and hunting for it is how a wrong figure survives another week.
  */
-export default async function ImportsPage({ params }: { params: Promise<{ orgSlug: string }> }) {
+export default async function ImportsPage({
+  params, searchParams,
+}: {
+  params: Promise<{ orgSlug: string }>;
+  searchParams: Promise<{ imported?: string }>;
+}) {
   const { orgSlug } = await params;
+  const imported = Number.parseInt((await searchParams).imported ?? '', 10);
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'imports.review');
 
@@ -34,6 +40,12 @@ export default async function ImportsPage({ params }: { params: Promise<{ orgSlu
         title="Imports"
         description="Every file you have uploaded, and what happened to it. Open a file to see its rows and anything that needs your answer."
       />
+
+      {Number.isFinite(imported) && imported >= 0 ? (
+        <p role="status" className="mt-6 rounded-card border border-line bg-surface px-4 py-3 text-sm text-ink">
+          {imported.toLocaleString('en-GB')} row{imported === 1 ? '' : 's'} imported. Your figures are being recalculated.
+        </p>
+      ) : null}
 
       <div className="mt-8">
         {history.length === 0 ? (

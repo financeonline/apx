@@ -3308,3 +3308,25 @@ Decision:
 5. **Unchanged.** Files without month columns are parsed exactly as before (`fanOutMonthColumns` returns null). Budgets with month columns are not fanned out yet (ADR-142 still wants a month column or a one-month range).
 
 Checked: `tsc`, `eslint`, the unit suite (47 new in `import-month-columns`: headings, calculated lines, the Xero shape from CSV and from an Excel workbook with date headings, files left alone), a new integration suite `import-month-columns` (upload through `startImport`, 3 accounts × 3 months, totals kept and not imported, basis recorded, commit, the calculation's revenue per month and a month's profit with a bracketed credit), and the `import-wizard` and `import-wizard-types` suites. All test figures are made up.
+
+## ADR-189: A large import commits in fewer round trips, and its answer is the imports list
+
+Status: Accepted (2026-12-10)
+
+Context: a profit and loss report of about 500 account-month rows imported correctly on the live site, but the reviewer saw "Something went wrong on our side." with no reference code: the browser got no usable answer to the Import request. The functions run in Netlify's US East region and the data is in `europe-west2` (ADR-187 addendum), so every database read is a transatlantic round trip, and three things stacked up in the one request:
+
+1. The commit wrote about six documents per row (record, unique key, status event, two audit events, the row), about 2,950 for the file, past `LIMITS.maxWrites` (2,500). It ran the whole operation inside one transaction first, found it too large, threw it away and ran it again on the chunked path.
+2. The chunked path applied 400 writes per transaction: eight sequential transactions.
+3. The server action revalidated the page it was called from, so its response also re-rendered the review page with every row read (6–8 s on the live site by itself).
+
+Decision:
+
+1. `LIMITS.largeRows` is 400 (was 1,000): at about six writes a row, a larger batch plans durably from the start instead of trying a transaction that cannot fit.
+2. `LIMITS.chunkWrites` is 1,000 (was 400); `chunkBytes` (700 KB) still bounds every chunk document. The file above now applies in four chunks.
+3. A successful commit redirects to the imports list (`?imported=<rows>`), which shows "N rows imported. Your figures are being recalculated." A failed commit still re-renders the review page, which is where a conflict or the IMP-COV-013 question has to be answered.
+
+Measured on the emulators with 85 ms added to every database call: the commit went from 7.9 s and 12 transactions to 4.8 s and 7, and the 6–8 s re-render is no longer in the request.
+
+Not done: committing on the job queue (`import.commit_large`) for these sizes. The queue drains on a schedule, so the reviewer would wait for figures; it stays for files beyond what a request can take. Moving the functions next to the data (Netlify Pro, London) would cut every round trip and remains the larger fix.
+
+Checked: `tsc`, `eslint`, the unit suite, the integration suites `import-commit-large` (chunked commit, crash between chunks, rollback, supersession), `import-month-columns`, `import-wizard` and the other import suites, and the review-to-import flow in a browser against the emulators.
