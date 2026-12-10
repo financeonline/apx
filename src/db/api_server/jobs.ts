@@ -47,6 +47,7 @@ function jobTypeArg(args: Record<string, unknown>): string {
 const ACTOR_PERMISSION: Readonly<Record<string, { perm: Permission; actorRequired: boolean }>> = {
   'document.extract': { perm: 'imports.review', actorRequired: true },
   'import.commit_large': { perm: 'imports.review', actorRequired: true },
+  'import.ai_check': { perm: 'imports.create', actorRequired: true },
   'report.render': { perm: 'reports.generate', actorRequired: true },
   'calculation.run': { perm: 'intelligence.recompute', actorRequired: false },
 };

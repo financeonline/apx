@@ -16,6 +16,7 @@ import { runFundingAssessJob } from './funding-assess';
 import { runStorageCleanupJob } from './storage-cleanup';
 import { runAiEvalJob } from './ai-eval';
 import { runDocumentExtractJob } from './document-extract';
+import { runImportAiCheckJob } from './import-ai-check';
 import { runMarketingGenerateJob } from './marketing-generate';
 import { runInvestmentGenerateJob } from './investment-generate';
 
@@ -45,6 +46,8 @@ const HANDLERS: ReadonlyArray<readonly [ClaimedJob['jobType'], (job: ClaimedJob,
   ['org.purge', runOrgPurgeJob],
   ['ai.eval', runAiEvalJob],
   ['document.extract', runDocumentExtractJob],
+  // ADR-191: every upload read by the model too, and every figure compared.
+  ['import.ai_check', runImportAiCheckJob],
   // ADR-170: the marketing report, one paid attempt per request.
   ['marketing.generate', runMarketingGenerateJob],
   // ADR-171: the Investment Pack, one paid attempt per request.
@@ -82,6 +85,7 @@ export { runOrgPurgeJob } from './org-purge';
 export { evaluateAlertsJob } from './alerts-evaluate';
 export { commitLargeBatchJob } from './import-commit-large';
 export { runAiEvalJob, evalDeps } from './ai-eval';
+export { aiCheckDeps, alignColumns, partsOf } from './import-ai-check';
 export { runDocumentExtractJob, extractDeps, lineCountAgrees, AI_ROW_ISSUE, LINE_COUNT_ISSUE } from './document-extract';
 export { runMarketingGenerateJob } from './marketing-generate';
 export { runInvestmentGenerateJob } from './investment-generate';

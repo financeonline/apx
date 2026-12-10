@@ -143,6 +143,7 @@ export function jobMaxRuntimeSeconds(jobType: string): number {
     case 'investment.generate':
       return 300;
     case 'document.extract':
+    case 'import.ai_check':
       return 600;
     case 'org.purge':
       return 1800;

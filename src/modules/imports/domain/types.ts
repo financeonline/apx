@@ -173,6 +173,19 @@ export interface ImportBatch {
   };
   /** Pages a reviewer has confirmed, by page number (`api.confirm_pdf_page`). */
   readonly pageConfirmations: Record<string, { by: string; at: string }>;
+  /** ADR-191: the AI cross-check of the upload, when one was queued. */
+  readonly aiCheck?: AiCheck | null;
+}
+
+/** ADR-191: what the model read of an upload, compared figure by figure with APX's reading. */
+export interface AiCheck {
+  readonly status: 'queued' | 'running' | 'done' | 'failed' | 'off';
+  readonly reason?: string;
+  readonly compared?: number;
+  readonly matched?: number;
+  readonly difference_count?: number;
+  readonly differences?: ReadonlyArray<{ label: string; column: string; file: string | null; ai: string | null }>;
+  readonly model?: string;
 }
 
 export interface ImportIssue {

@@ -223,6 +223,7 @@ export async function enqueueServerJob(
       | 'calculation.run'
       | 'document.extract'
       | 'import.commit_large'
+      | 'import.ai_check'
       | 'alerts.evaluate'
       | 'report.render'
       | 'funding.assess'
@@ -794,6 +795,13 @@ export async function recordExtractionPage(
     p_tokens_in: input.tokensIn ?? 0, p_tokens_out: input.tokensOut ?? 0, p_confidence: input.confidence ?? null,
     p_line_count: input.lineCount ?? null, p_error: input.error ?? null, p_balances_read: input.balancesRead ?? null,
   });
+}
+
+/** ADR-191: the AI cross-check's state on a batch; `sending` writes the sent-to-AI audit first. */
+export async function recordAiCheck(
+  actor: ServerRpcActor, organizationId: string, batchId: string, check: Record<string, unknown>, sending = false,
+): Promise<void> {
+  await serverRpc('record_ai_check', { p_actor: actor.userId, p_org: organizationId, p_batch: batchId, p_check: check, p_sending: sending });
 }
 
 // ---------------------------------------------------------------------------------------------

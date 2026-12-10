@@ -3,8 +3,9 @@ import { orgRowById, orgRows } from '@/db/rls';
 import { globalRow } from '@/db/schema';
 import type { Db } from '@/db/types';
 import {
-  failImportBatch, registerDocument, finalizeUpload, setBatchValidation, writeImportRows,
+  enqueueServerJob, failImportBatch, recordAiCheck, registerDocument, finalizeUpload, setBatchValidation, writeImportRows,
 } from '@/core/db';
+import { log } from '@/core/logging';
 import { ValidationError } from '@/core/errors';
 import {
   decodeCsvBytes, sniffDelimiter, uploadDocument, validateFile,
@@ -191,7 +192,7 @@ const PDF_UNPARSED_MESSAGE =
   'APX could not find a transaction table in this PDF. The file is stored; '
   + 'export the same statement as CSV or Excel from your bank and upload that.';
 
-async function parseTable(file: File, bytes: Uint8Array): Promise<Parsed> {
+async function parseTable(file: { readonly name: string }, bytes: Uint8Array): Promise<Parsed> {
   const name = file.name.toLowerCase();
 
   if (name.endsWith('.xlsx') || name.endsWith('.xlsm')) {
@@ -226,6 +227,15 @@ async function parseTable(file: File, bytes: Uint8Array): Promise<Parsed> {
       isHeaderCell: isKnownHeader,
     }),
   };
+}
+
+/**
+ * ADR-191: the table APX reads from a stored upload, for the AI cross-check that runs after it. The
+ * same parse as the upload's own; null when the file yields no table (a PDF no grammar matched).
+ */
+export async function readUploadedTable(filename: string, bytes: Uint8Array): Promise<ParsedTable | null> {
+  const parsed = await parseTable({ name: filename }, bytes);
+  return parsed.kind === 'table' ? parsed.table : null;
 }
 
 export function proposeColumnMap(
@@ -539,6 +549,10 @@ export async function startImport(input: StartImportInput): Promise<StartImportR
     await recordBatchConfirmation(db, batchId, 'IMP-TB-012', { balance_basis: 'movement' }, requestId);
   }
 
+  // ADR-191: every file APX read is read by the model too, in the background, and the figures
+  // compared. A single invoice's fields were already checked by a person against the document.
+  if (checked === undefined) await queueAiCheck(actor, organizationId, batchId);
+
   if (checked !== undefined) {
     // R-2's question — does this list hold every invoice unpaid at its start? — has one true answer
     // for a single invoice, so it is recorded rather than asked (ADR-175).
@@ -558,6 +572,16 @@ export async function startImport(input: StartImportInput): Promise<StartImportR
     columnMap,
     headerConfirmationRequired: table.headerConfirmationRequired === true,
   };
+}
+
+/** Queues the AI cross-check of an upload (ADR-191). A failure to queue never fails the upload. */
+async function queueAiCheck(actor: { userId: string; requestId: string }, organizationId: string, batchId: string): Promise<void> {
+  try {
+    await recordAiCheck(actor, organizationId, batchId, { status: 'queued', requested_by: actor.userId });
+    await enqueueServerJob(actor, { organizationId, jobType: 'import.ai_check' });
+  } catch (cause) {
+    log.warn('the AI check of an upload could not be queued', { organizationId, batchId, error: String(cause) });
+  }
 }
 
 export interface ValidateBatchInput {

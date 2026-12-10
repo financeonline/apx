@@ -17,6 +17,7 @@ export {
   type DocumentKind,
   type DocumentStatus,
   type ImportBatch,
+  type AiCheck,
   type ImportBatchStatus,
   type ImportIssue,
   type ImportRow,
@@ -111,6 +112,10 @@ export { runPipeline, type PipelineInput, type PipelineResult } from './domain/p
 
 export * from './domain/mapping';
 export * from './domain/transforms';
+export {
+  compareFigures, figuresOf, figureOf, mergeFigures, CROSS_CHECK_DIFFERENCE_CAP,
+  type CrossCheckDifference, type CrossCheckResult, type TableLike,
+} from './domain/ai-crosscheck';
 
 /**
  * The wizard (§2–§8) and the two screens it feeds. Server-only; the pages render their view models.
@@ -135,7 +140,7 @@ export {
   type BatchReview,
   type ImportHistoryRow,
 } from './services/review';
-export { validateBatch, proposeColumnMap, type ValidateBatchInput } from './services/wizard';
+export { validateBatch, proposeColumnMap, readUploadedTable, type ValidateBatchInput } from './services/wizard';
 export {
   attestReportCompleteness, loadReportCompleteness,
   type CompletenessAnswer, type CompletenessAttestationView, type CompletenessMonth, type ReportCompletenessView, type ReportScope,

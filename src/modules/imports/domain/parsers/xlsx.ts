@@ -495,3 +495,31 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   new Uint8Array(copy).set(bytes);
   return copy;
 }
+
+/**
+ * A worksheet as CSV lines of its DISPLAYED cell text (ADR-191), for the AI cross-check: what a
+ * person sees in Excel, rendered by exceljs on its own path rather than through `cellText`, so the
+ * model's reading is compared with APX's reading and not with a copy of it. Empty rows are dropped.
+ * With no name, the first sheet that has content.
+ */
+export async function worksheetLines(bytes: Uint8Array, sheetName?: string): Promise<string[]> {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(toArrayBuffer(bytes));
+  const sheet = (sheetName === undefined ? undefined : workbook.getWorksheet(sheetName))
+    ?? workbook.worksheets.find((w) => w.actualRowCount > 0);
+  if (sheet === undefined) return [];
+  const quote = (s: string) => (/[",\n\r]/u.test(s) ? `"${s.replace(/"/gu, '""')}"` : s);
+  const lines: string[] = [];
+  for (let r = 1; r <= sheet.rowCount; r += 1) {
+    const row = sheet.getRow(r);
+    const cells: string[] = [];
+    for (let c = 1; c <= sheet.columnCount; c += 1) {
+      let text = '';
+      try { text = row.getCell(c).text ?? ''; } catch { text = ''; }
+      cells.push(quote(text.replace(/\s+/gu, ' ').trim()));
+    }
+    while (cells.length > 0 && cells[cells.length - 1] === '') cells.pop();
+    if (cells.length > 0) lines.push(cells.join(','));
+  }
+  return lines;
+}

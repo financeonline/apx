@@ -88,7 +88,7 @@ export async function aiTokensUsedThisMonth(fs: Firestore, orgId: string, now = 
     orgCollection(fs, orgId, 'ai_messages').where('created_at', '>=', since)
       .aggregate({ tokensIn: AggregateField.sum('input_tokens'), tokensOut: AggregateField.sum('output_tokens') })
       .get(),
-    orgCollection(fs, orgId, 'import_batches').where('updated_at', '>=', since).select('extraction_stats').get(),
+    orgCollection(fs, orgId, 'import_batches').where('updated_at', '>=', since).select('extraction_stats', 'ai_check').get(),
     orgCollection(fs, orgId, 'marketing_reports').where('finished_at', '>=', since).select('input_tokens', 'output_tokens').get(),
     orgCollection(fs, orgId, 'investment_reports').where('finished_at', '>=', since).select('input_tokens', 'output_tokens').get(),
   ]);
@@ -97,6 +97,9 @@ export async function aiTokensUsedThisMonth(fs: Firestore, orgId: string, now = 
   for (const b of batches.docs) {
     const stats = (b.get('extraction_stats') as Record<string, unknown> | null | undefined) ?? {};
     total += (asCount(stats.tokens_in) ?? 0) + (asCount(stats.tokens_out) ?? 0);
+    // ADR-191: the AI cross-check of an upload counts against the same ceiling.
+    const check = (b.get('ai_check') as Record<string, unknown> | null | undefined) ?? {};
+    total += (asCount(check.tokens_in) ?? 0) + (asCount(check.tokens_out) ?? 0);
   }
   for (const r of [...marketing.docs, ...investment.docs]) {
     total += (asCount(r.get('input_tokens')) ?? 0) + (asCount(r.get('output_tokens')) ?? 0);

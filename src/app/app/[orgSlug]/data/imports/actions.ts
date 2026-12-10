@@ -80,6 +80,9 @@ export async function startImportAction(
     });
 
     batchId = result.batchId;
+    // ADR-191: the AI cross-check was queued with the upload; start the worker now rather than at
+    // the next five-minute tick, so the reviewer sees the result while still on the review page.
+    if (result.parseFailure === undefined && backgroundWorkerAvailable()) await startJobWorkerNow(ctx.requestId);
   } catch (error) {
     return fail(error, { requestId, action: 'imports.start' });
   }

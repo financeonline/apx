@@ -12,6 +12,7 @@ export {
   beginExtraction,
   beginReceiptExtraction,
   chargeExtractionPage,
+  recordAiCheck,
   recordExtractionPage,
   createConversationAs,
   pruneRateLimits,
