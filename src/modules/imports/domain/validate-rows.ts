@@ -112,7 +112,7 @@ function primaryDateField(target: ImportTarget): string {
 
 /** Validates one row. Returns every issue found; the caller derives the status. */
 export function validateRow(
-  row: { rowNumber: number; mapped: MappedRow; nonTabular?: boolean; fieldCountMismatch?: boolean },
+  row: { rowNumber: number; mapped: MappedRow; nonTabular?: boolean; skipReason?: string; fieldCountMismatch?: boolean },
   ctx: RowValidationContext,
   requiredFields: readonly string[],
 ): RowIssue[] {
@@ -127,7 +127,7 @@ export function validateRow(
     return [{
       code: 'IMP-ROW-005',
       severity: 'skipped',
-      message: 'This line is not part of the table; it has been kept for reference but not imported.',
+      message: row.skipReason ?? 'This line is not part of the table; it has been kept for reference but not imported.',
     }];
   }
 

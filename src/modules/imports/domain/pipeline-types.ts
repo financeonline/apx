@@ -33,6 +33,11 @@ export interface ParsedRow {
    * `IMP-ROW-005`, never a dropped line.
    */
   readonly nonTabular?: boolean;
+  /**
+   * Why a `nonTabular` line is not imported, when the reader knows better than "not part of the
+   * table" — a total line in a month-column report, say (ADR-188). Shown as the row's IMP-ROW-005.
+   */
+  readonly skipReason?: string;
   /** Set when the source marked the row hidden (`IMP-ROW-003`). */
   readonly hidden?: boolean;
   /** The PDF page this line came from (`import_rows.source_page`), for per-page review (§5.4). */
@@ -78,6 +83,11 @@ export interface ParsedTable {
   readonly warnings: readonly ParseWarning[];
   /** Sheets the workbook offers, when the reviewer must choose (§5.2). */
   readonly availableSheets?: readonly string[];
+  /**
+   * Set when a report with one column per month was fanned out to one row per account and month
+   * (§5 "Multi-period columns", ADR-188): the first day of each month it has a column for.
+   */
+  readonly monthColumns?: readonly string[];
 }
 
 // ---------------------------------------------------------------------------------------------
