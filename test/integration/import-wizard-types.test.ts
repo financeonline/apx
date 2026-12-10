@@ -76,14 +76,6 @@ const batchOf = async (batchId: string) => {
   const b = (await orgRow(fs(), orgId, 'import_batches', batchId).get()).data()!;
   return `${b.import_type}:${b.target_table}:${b.status}`;
 };
-/** Batches started from documents with this file name. */
-async function batchesFor(filename: string): Promise<number> {
-  let n = 0;
-  for (const d of await where(orgId, 'source_documents', { original_filename: filename })) {
-    n += (await where(orgId, 'import_batches', { source_document_id: d.id })).length;
-  }
-  return n;
-}
 
 beforeAll(async () => {
   ownerId = await createAuthUser(`owner@${DOMAIN}`);
@@ -203,12 +195,13 @@ describe('refusals and fences', () => {
     expect((await where(orgId, 'counterparties', {})).filter((c) => String(c.name).includes('45000'))).toHaveLength(0);
   });
 
-  it('stores an invoice PDF as a source document, starting no batch and importing no figures', async () => {
-    await expect(upload('bank_text.pdf', 'purchase_invoices', { mime: 'application/pdf' }))
-      .rejects.toThrow(/stored as a source document/);
+  it('stores an invoice PDF and queues it to be read by AI, importing no figures yet (ADR-191)', async () => {
+    const result = await upload('bank_text.pdf', 'purchase_invoices', { mime: 'application/pdf' });
+    expect(result.parseFailure).toMatch(/reading this file with AI/);
     expect((await where(orgId, 'source_documents', { original_filename: 'bank_text.pdf' })).map((d) => `${d.document_kind}:${d.status}`).join(','))
       .toBe('invoice:ready');
-    expect(await batchesFor('bank_text.pdf')).toBe(0);
+    const [batch] = await where(orgId, 'import_batches', { source_document_id: result.documentId });
+    expect(`${batch?.status}|${(batch?.ai_check as { mode?: string } | undefined)?.mode}`).toBe('failed|read');
   });
 
   it('refuses a bank account on an invoice import', async () => {

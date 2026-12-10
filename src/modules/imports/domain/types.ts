@@ -180,6 +180,8 @@ export interface ImportBatch {
 /** ADR-191: what the model read of an upload, compared figure by figure with APX's reading. */
 export interface AiCheck {
   readonly status: 'queued' | 'running' | 'done' | 'failed' | 'off';
+  /** `check`: compared with APX's reading. `read`: the AI's reading IS the file's rows. */
+  readonly mode?: 'check' | 'read';
   readonly reason?: string;
   readonly compared?: number;
   readonly matched?: number;

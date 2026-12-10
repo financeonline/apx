@@ -1,7 +1,8 @@
 import 'server-only';
 import type { Db } from '@/db/types';
 import { orgCollection, orgRow } from '@/db/schema';
-import { chargeExtractionPage, enqueueServerJob, recordAiCheck } from '@/core/db';
+import { beginAiTableReading, chargeExtractionPage, enqueueServerJob, failImportBatch, recordAiCheck } from '@/core/db';
+import { userDb } from '@/core/db/user-client';
 import { isMotionError } from '@/core/errors';
 import { log } from '@/core/logging';
 import { getObject, SOURCE_DOCUMENTS_BUCKET } from '@/core/storage/signer';
@@ -10,8 +11,10 @@ import {
   CONTEXT_LINES, isProviderOutage, TEXT_PART_LINES, transcribeTable, type ModelTransport, type TranscribeInput,
 } from '@/modules/ai';
 import {
-  compareFigures, figuresOf, mergeFigures, readUploadedTable, worksheetLines, type TableLike,
+  compareFigures, figuresOf, mergeFigures, readUploadedTable, validateAiTable, worksheetLines,
+  type ImportType, type ParsedTable, type TableLike,
 } from '@/modules/imports';
+import { AI_ROW_ISSUE } from './document-extract';
 import type { ClaimedJob, JobOutcome } from '../domain/types';
 
 /**
@@ -36,7 +39,8 @@ const BATCHES_PER_RUN = 5;
 const PART_ATTEMPTS = 2;
 
 interface CheckedBatch {
-  id: string; source_document_id: string; ai_check?: { status?: string; requested_by?: string } | null;
+  id: string; source_document_id: string; ai_check?: { status?: string; mode?: string; requested_by?: string } | null;
+  import_type: string; period_start: string; period_end: string; bank_account_id?: string | null;
 }
 
 export async function runImportAiCheckJob(job: ClaimedJob, scope: { db: unknown }): Promise<JobOutcome> {
@@ -77,6 +81,7 @@ async function checkBatch(db: Db, orgId: string, batch: CheckedBatch, requestId:
   const actor = { userId, requestId };
   const base = { requested_by: userId };
   const record = (check: Record<string, unknown>, sending = false) => recordAiCheck(actor, orgId, batch.id, { ...base, ...check }, sending);
+  if (batch.ai_check?.mode === 'read') return readBatch(db, orgId, batch, actor);
   try {
     const doc = (await orgRow(db.fs, orgId, 'source_documents', batch.source_document_id).get()).data() as {
       storage_bucket?: string | null; storage_path: string; original_filename?: string | null; mime_type?: string | null; deleted_at?: string | null;
@@ -168,6 +173,106 @@ async function checkBatch(db: Db, orgId: string, batch: CheckedBatch, requestId:
     log.warn('an upload could not be cross-checked by AI', { organizationId: orgId, batchId: batch.id, error: String(cause) });
     await record({ status: 'failed', reason }).catch(() => undefined);
   }
+}
+
+/**
+ * ADR-191: a file APX has no reader for (a PDF report, a scan, a photo), read by the model into a
+ * table and validated as an upload is. Every row is marked as read by AI, and the batch is AI-read,
+ * so its pages must be confirmed by a person before it can commit. Every outcome is on the batch.
+ */
+async function readBatch(db: Db, orgId: string, batch: CheckedBatch, actor: { userId: string; requestId: string }): Promise<void> {
+  const record = (check: Record<string, unknown>) => recordAiCheck(actor, orgId, batch.id, { mode: 'read', requested_by: actor.userId, ...check });
+  const fail = async (reason: string, check: Record<string, unknown> = {}) => {
+    await failImportBatch(actor, orgId, batch.id, 'extracting', reason).catch(() => undefined);
+    await record({ status: 'failed', reason, ...check }).catch(() => undefined);
+  };
+  try {
+    const doc = (await orgRow(db.fs, orgId, 'source_documents', batch.source_document_id).get()).data() as {
+      storage_bucket?: string | null; storage_path: string; original_filename?: string | null; mime_type?: string | null; deleted_at?: string | null;
+    } | undefined;
+    if (!doc || doc.deleted_at) return fail('The file is no longer stored, so it could not be read.');
+    const kind = sourceOf(doc.original_filename ?? 'upload', doc.mime_type ?? null);
+    if (kind !== 'pdf' && kind !== 'png' && kind !== 'jpeg') return fail('AI reads PDF, JPEG and PNG files only.');
+    const mediaType = kind === 'pdf' ? 'application/pdf' as const : kind === 'png' ? 'image/png' as const : 'image/jpeg' as const;
+    const bytes = await getObject({ orgId, userId: actor.userId }, doc.storage_bucket ?? SOURCE_DOCUMENTS_BUCKET, doc.storage_path);
+
+    try {
+      // The flag, the permission and the audit, BEFORE anything is sent.
+      await beginAiTableReading(actor, orgId, { batchId: batch.id, documentId: batch.source_document_id });
+    } catch (cause) {
+      if (isMotionError(cause) && /not enabled/u.test(cause.message)) {
+        const reason = 'AI reading is turned off for this organisation, so APX cannot read this file. Upload it as CSV or Excel instead.';
+        await failImportBatch(actor, orgId, batch.id, 'parsing', reason).catch(() => undefined);
+        await record({ status: 'off', reason });
+        return;
+      }
+      throw cause;
+    }
+    await record({ status: 'running' });
+
+    let tokensIn = 0;
+    let tokensOut = 0;
+    let model = '';
+    let reason = 'no attempt';
+    for (let attempt = 1; attempt <= PART_ATTEMPTS; attempt += 1) {
+      await chargeExtractionPage(actor, orgId, batch.source_document_id);
+      const result = await transcribeTable({
+        kind: 'file', mediaType, bytes, ...(aiCheckDeps.transport ? { transport: aiCheckDeps.transport } : {}),
+      });
+      tokensIn += result.inputTokens;
+      tokensOut += result.outputTokens;
+      model = result.model;
+      if (!result.ok) { reason = result.reason; continue; }
+      if (result.table.rows.length === 0) return fail('The AI found no table in this file.', { tokens_in: tokensIn, tokens_out: tokensOut, model });
+
+      const table = aiTable(result.table.columns, result.table.rows, result.table.pages);
+      const counts = (await validateAiTable({
+        db: userDb(actor.userId), organizationId: orgId, actor, batchId: batch.id,
+        importType: batch.import_type as ImportType, table,
+        periodStart: batch.period_start, periodEnd: batch.period_end, bankAccountId: batch.bank_account_id ?? null,
+        annotateRow: (row) => [{
+          code: AI_ROW_ISSUE, severity: 'warning' as const,
+          message: `Read by AI — confirm against page ${row.sourcePage ?? 1} of the file.`,
+          suggestion: 'Compare this row with the file before it is imported.',
+        }],
+      })).counts;
+      await record({ status: 'done', rows: table.rows.length, tokens_in: tokensIn, tokens_out: tokensOut, model, notes: result.table.notes });
+      log.info('upload read by AI', { organizationId: orgId, batchId: batch.id, rows: table.rows.length, counts });
+      return;
+    }
+    return fail(`The AI could not read this file (${reason}). Upload it as CSV or Excel instead.`, { tokens_in: tokensIn, tokens_out: tokensOut, model });
+  } catch (cause) {
+    log.warn('an upload could not be read by AI', { organizationId: orgId, batchId: batch.id, error: String(cause) });
+    return fail(isProviderOutage(cause)
+      ? 'The AI service could not be reached, so this file was not read. Upload it again later, or as CSV or Excel.'
+      : isMotionError(cause) ? cause.message : 'The AI reading stopped unexpectedly. Upload the file again, or as CSV or Excel.');
+  }
+}
+
+/** The model's table as the pipeline's: named, unique columns, padded rows, and each row's page. */
+export function aiTable(columns: readonly string[], rows: readonly (readonly string[])[], pages?: readonly number[]): ParsedTable {
+  const width = Math.max(columns.length, ...rows.map((r) => r.length));
+  const seen = new Map<string, number>();
+  const names = Array.from({ length: width }, (_v, i) => {
+    const base = (columns[i] ?? '').trim() || `col_${i + 1}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    return n === 1 ? base : `${base} (${n})`;
+  });
+  const pageOf = (i: number) => (pages !== undefined && pages.length === rows.length ? pages[i] ?? 1 : 1);
+  return {
+    columns: names,
+    rows: rows.map((cells, i) => ({
+      rowNumber: i + 1,
+      sourceRef: `page:${pageOf(i)};line:${i + 1}`,
+      sourcePage: pageOf(i),
+      cells: Array.from({ length: width }, (_v, c) => {
+        const cell = (cells[c] ?? '').trim();
+        return cell === '' ? null : cell;
+      }),
+    })),
+    warnings: [],
+  };
 }
 
 /** A long text file in parts, each after the file's first lines as context. */

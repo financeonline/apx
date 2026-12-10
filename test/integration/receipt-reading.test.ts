@@ -98,9 +98,11 @@ describe('a receipt photo', () => {
   let batchId: string;
   let documentId: string;
 
-  it('is refused for any import but Receipts, before anything is stored', async () => {
-    await expect(upload('till.jpg', 'general_ledger')).rejects.toThrow(/Photos can be imported as receipts or single invoices only/);
-    expect(await rowsOf(orgId, 'source_documents')).toHaveLength(0);
+  it('for any import but Receipts, is queued to be read by AI as a table instead (ADR-191)', async () => {
+    const result = await upload('ledger.jpg', 'general_ledger', 9);
+    expect(result.parseFailure).toMatch(/reading this file with AI/);
+    // Read in its own suite (import-ai-check); here it must not take this suite's audits or pages.
+    await cancelQueued();
   });
 
   it('is stored as a receipt and waits to be read — nothing is sent anywhere yet', async () => {

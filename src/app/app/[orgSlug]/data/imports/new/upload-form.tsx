@@ -143,8 +143,9 @@ export function UploadForm({
         )}
 
         {/*
-          A PDF is always kept as a source document; only a bank statement's figures are read from one
-          (IMPORT_ENGINE.md §5.3). The hint says which, for the type chosen, before anything is sent.
+          ADR-191: every file is read by APX and by AI. CSV and Excel are read exactly and the AI checks
+          each figure; a PDF or photo APX cannot read itself is read by AI into rows to confirm. The
+          hint says so for the type chosen, before anything is sent.
         */}
         <Field
           label="The file"
@@ -152,10 +153,10 @@ export function UploadForm({
           hint={aiReadTypes.includes(importType)
             ? 'CSV or Excel, or a photo (JPEG or PNG, up to 5 MB) or PDF of receipts, which APX can read with AI when you ask.'
             : pdfReadTypes.includes(importType)
-              ? 'CSV, Excel or a PDF statement, up to 25 MB.'
+              ? 'CSV, Excel or a PDF statement, up to 25 MB, or a photo (JPEG or PNG, up to 5 MB). Every file is also checked by AI.'
               : invoiceSide !== undefined
                 ? 'A CSV or Excel list of invoices, or ONE invoice as a PDF or photo (JPEG or PNG, up to 5 MB): APX reads it on this page for you to check.'
-                : 'CSV or Excel, up to 25 MB. A PDF is stored as a document, but its figures are not read.'}
+                : 'CSV or Excel, up to 25 MB, or a PDF or photo (JPEG or PNG, up to 5 MB), which APX reads with AI for you to check. Every file is also checked by AI.'}
         >
           <FileDrop
             id="file"

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { startImport } from '@/modules/imports';
 import { drainJobs, aiCheckDeps } from '@/modules/jobs';
 import { SUBMIT_TABLE_TOOL, type ModelCall, type ModelResponse, type ModelTransport } from '@/modules/ai';
-import { globalRow } from '@/db/schema';
+import { globalRow, orgCollection } from '@/db/schema';
 import { removeSeeded, seedMember, seedOrg } from '../fixtures/seed';
 import { clientFor, createAuthUser, fs } from './setup';
 import { auditsOf, rowOf } from './f-fixtures';
@@ -128,5 +128,37 @@ describe('the AI cross-check of an upload', () => {
     const [audit] = await auditsOf(org, 'document.sent_to_ai');
     expect((audit?.metadata as Record<string, unknown> | undefined)?.kind).toBe('cross_check');
     expect((await rowOf(org, 'import_batches', batchId))?.status).toBe('awaiting_review');
+  });
+
+  it('reads a P&L PDF APX has no reader for into rows that need a person, page by page', async () => {
+    const { PDFDocument, StandardFonts } = await import('pdf-lib');
+    const pdf = await PDFDocument.create();
+    const font = await pdf.embedFont(StandardFonts.Helvetica);
+    pdf.addPage([595, 842]).drawText(`Profit and Loss ${RUN}`, { x: 60, y: 780, size: 12, font });
+    const bytes = new Uint8Array(await pdf.save());
+    aiCheckDeps.transport = scriptedReader();
+    const result = await startImport({
+      organizationId: org, userId: owner, requestId: `itest-${RUN}`, db: ownerDb(),
+      file: new File([bytes], 'Profit_and_Loss.pdf', { type: 'application/pdf' }),
+      importType: 'pnl_report', periodStart: '2026-06-01', periodEnd: '2026-08-31', bankAccountId: null,
+    });
+    expect(result.parseFailure).toMatch(/reading this file with AI/);
+    await runCheck();
+
+    const check = await checkOf(result.batchId);
+    expect(`${check.mode}|${check.status}`, String(check.reason ?? '')).toBe('read|done');
+    // The model was handed the PDF itself.
+    const content = seen.at(-1)!.messages[0]!.content as Array<{ type: string }>;
+    expect(content[0]!.type).toBe('document');
+    const batch = (await rowOf(org, 'import_batches', result.batchId))!;
+    expect(`${batch.status}|${batch.extraction_method}`).toBe('awaiting_review|pdf_claude');
+    const rows = (await orgCollection(fs(), org, 'import_rows').where('batch_id', '==', result.batchId).get()).docs.map((d) => d.data());
+    const importable = rows.filter((r) => r.status === 'valid' || r.status === 'warning');
+    // Two accounts, three months; totals and profit lines are kept but never imported.
+    expect(importable, JSON.stringify(rows.map((r) => [r.status, r.issues]))).toHaveLength(6);
+    expect(importable.every((r) => (r.issues as Array<{ code: string }>).some((i) => i.code === 'IMP-PDF-001'))).toBe(true);
+    expect(importable.every((r) => r.source_page === 1)).toBe(true);
+    const audits = await auditsOf(org, 'document.sent_to_ai');
+    expect(audits.some((a) => (a.metadata as Record<string, unknown> | undefined)?.kind === 'table')).toBe(true);
   });
 });

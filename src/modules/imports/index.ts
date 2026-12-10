@@ -140,7 +140,7 @@ export {
   type BatchReview,
   type ImportHistoryRow,
 } from './services/review';
-export { validateBatch, proposeColumnMap, readUploadedTable, type ValidateBatchInput } from './services/wizard';
+export { validateBatch, validateAiTable, proposeColumnMap, readUploadedTable, AI_READING_MESSAGE, type ValidateBatchInput } from './services/wizard';
 export {
   attestReportCompleteness, loadReportCompleteness,
   type CompletenessAnswer, type CompletenessAttestationView, type CompletenessMonth, type ReportCompletenessView, type ReportScope,

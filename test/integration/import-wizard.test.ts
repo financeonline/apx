@@ -259,11 +259,13 @@ describe('a PDF statement goes in through the same wizard', () => {
     expect(review.batchIssues.map((i) => i.code)).not.toContain('IMP-BAL-007');
   });
 
-  it('stores a scanned statement, opens no batch, and says what to do instead (§5.5)', async () => {
-    await expect(runWizard(pdf('bank_scanned.pdf'))).rejects.toThrow(/scanned image/);
+  it('stores a scanned statement and queues it to be read by AI (§5.5, ADR-191)', async () => {
+    const result = await runWizard(pdf('bank_scanned.pdf'));
+    expect(result.parseFailure).toMatch(/reading this file with AI/);
     const [doc] = await where(orgId, 'source_documents', { original_filename: 'bank_scanned.pdf' });
-    expect(`${doc?.status}|${doc?.has_text_layer ?? 'null'}`).toBe('unreadable|false');
-    expect(await batchesFor('bank_scanned.pdf')).toBe(0);
+    expect(`${doc?.status}|${doc?.has_text_layer ?? 'null'}`).toBe('ready|false');
+    const b = (await orgRow(fs(), orgId, 'import_batches', result.batchId).get()).data()!;
+    expect(`${b.status}|${(b.ai_check as { status?: string; mode?: string }).status}|${(b.ai_check as { mode?: string }).mode}`).toBe('failed|queued|read');
   });
 
   it('stores a text PDF with no transaction table and fails its batch with the reason (§5.3)', async () => {

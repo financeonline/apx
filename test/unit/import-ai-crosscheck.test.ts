@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compareFigures, figureOf, figuresOf, mergeFigures } from '@/modules/imports/domain/ai-crosscheck';
+import { compareFigures, figureOf, figuresOf, mergeFigures } from '@/modules/imports';
 
 /** ADR-191: the AI cross-check compares every figure APX read with the model's reading. */
 

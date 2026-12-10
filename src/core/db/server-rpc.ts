@@ -777,6 +777,15 @@ export async function beginReceiptExtraction(
   });
 }
 
+/** ADR-191: a stored file waiting to be read by AI becomes an AI-read (`pdf_claude`) batch. */
+export async function beginAiTableReading(
+  actor: ServerRpcActor, organizationId: string, input: { batchId: string; documentId: string },
+): Promise<void> {
+  await serverRpc('begin_ai_table_reading', {
+    p_actor: actor.userId, p_org: organizationId, p_batch: input.batchId, p_document: input.documentId,
+  });
+}
+
 /** BEFORE every model call: the flag, the daily page budget and the monthly ceiling (R2-C-11). */
 export async function chargeExtractionPage(actor: ServerRpcActor, organizationId: string, documentId: string): Promise<void> {
   await serverRpc('charge_extraction_page', { p_actor: actor.userId, p_org: organizationId, p_document: documentId });

@@ -456,16 +456,14 @@ describe('the bank statement path is unchanged', () => {
   });
 });
 
-describe('a PDF of any other type is stored, not read', () => {
+describe('a PDF of any other type is stored and read by AI in the background (ADR-191)', () => {
   it.each(['sales_invoices', 'purchase_invoices', 'trial_balance', 'balance_sheet'])(
-    'a %s PDF is kept as a source document under its kind, with no batch and no rows', async (type) => {
-      await expect(run('bank_text.pdf', type, null, 'application/pdf'))
-        .rejects.toThrow(/stored as a source document.*bank statements only/);
-      // Stored: registered under its kind, written to storage, finalised — traceable like any file.
-      expect(state.log).toEqual(['register_document', 'put_object', 'finalize_upload']);
+    'a %s PDF is kept under its kind, and its batch waits for the AI reading — no rows yet', async (type) => {
+      const result = await run('bank_text.pdf', type, null, 'application/pdf');
+      expect(result.parseFailure).toMatch(/reading this file with AI/);
+      expect(state.log.slice(0, 3)).toEqual(['register_document', 'put_object', 'finalize_upload']);
       expect(state.documents[0]!.document_kind).toBe(IMPORT_TYPE_SPECS[type as keyof typeof IMPORT_TYPE_SPECS].documentKind);
-      // Not read: no batch, so no statement-shaped "Read with AI" path and no rows.
-      expect(state.batches).toHaveLength(0);
+      expect(state.failed).toMatchObject({ stage: 'parsing' });
       expect(state.rows).toHaveLength(0);
     });
 

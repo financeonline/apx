@@ -35,12 +35,16 @@ afterAll(async () => {
 
 
 describe('one invoice read on the upload page (ADR-175)', () => {
-  it('refuses an invoice photo without checked fields', async () => {
-    await expect(startImport({
+  it('queues an invoice photo without checked fields to be read by AI (ADR-191)', async () => {
+    // A different file from the one checked below: the same bytes twice are a duplicate upload.
+    const bare = PNG.slice();
+    bare[bare.length - 1] = (bare[bare.length - 1]! + 1) % 256;
+    const result = await startImport({
       organizationId: orgId, userId: owner, requestId: `itest-${RUN}`, db: ownerDb(),
-      file: new File([PNG], 'bare.png', { type: 'image/png' }),
+      file: new File([bare], 'bare.png', { type: 'image/png' }),
       importType: 'purchase_invoices', periodStart: '2026-09-01', periodEnd: '2026-09-30', bankAccountId: null,
-    })).rejects.toThrow(/reads an invoice photo on this page/);
+    });
+    expect(result.parseFailure).toMatch(/reading this file with AI/);
   });
 
   it('refuses checked fields on a type that is not an invoice', async () => {

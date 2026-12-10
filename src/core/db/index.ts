@@ -13,6 +13,7 @@ export {
   beginReceiptExtraction,
   chargeExtractionPage,
   recordAiCheck,
+  beginAiTableReading,
   recordExtractionPage,
   createConversationAs,
   pruneRateLimits,

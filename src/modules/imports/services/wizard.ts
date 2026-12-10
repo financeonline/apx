@@ -343,12 +343,14 @@ export async function startImport(input: StartImportInput): Promise<StartImportR
     throw new ValidationError('Checked invoice fields go with a photo, scan or PDF of a sales or purchase invoice.');
   }
 
-  // ADR-150: a photo is a receipt, or nothing MOTION reads. Refused before it is stored.
-  // ADR-175: …or one invoice whose fields the reviewer checked.
-  if (isImage && checked === undefined && pdfHandling(importType) !== 'read_on_request') {
-    throw new ValidationError(readsCheckedInvoice(importType)
-      ? 'APX reads an invoice photo on this page before it is uploaded. Choose the file again and check the fields it finds.'
-      : 'Photos can be imported as receipts or single invoices only. Choose "Receipts", or upload a CSV, Excel or PDF file.');
+  /*
+   * ADR-191: a photo of a report, a list or a statement — anything but a receipt (ADR-150) or one
+   * checked invoice (ADR-175) — is stored and read with AI in the background, into rows a person
+   * confirms before they count. So is a PDF APX has no reader for.
+   */
+  if (checked === undefined && ((isImage && pdfHandling(importType) !== 'read_on_request')
+    || (isPdf && pdfHandling(importType) === 'store_only'))) {
+    return startAiReading(input, spec.documentKind, isImage ? 'image/jpeg' : 'application/pdf', bytes);
   }
 
   /*
@@ -378,37 +380,6 @@ export async function startImport(input: StartImportInput): Promise<StartImportR
       counts: {}, requiredConfirmations: [],
       columns: [], columnMap: {}, headerConfirmationRequired: false, parseFailure: RECEIPT_WAITING_MESSAGE,
     };
-  }
-
-  if (isPdf && checked === undefined && pdfHandling(importType) === 'store_only') {
-    /*
-     * Stored, not read (see `pdfHandling`). The document is registered under its kind, so it is
-     * listed, access-controlled and linkable as evidence; no batch is started, because no rows can
-     * come from it, and a failed batch would offer the statement-shaped "Read with AI" path.
-     */
-    const stored = await uploadDocument(
-      {
-        orgId: organizationId,
-        userId,
-        db,
-        requestId,
-        registerDocument: (meta) => registerDocument(actor, organizationId, meta),
-        finalizeUpload: (documentId, byteSize, scanResult, status) =>
-          finalizeUpload(actor, organizationId, { documentId, byteSize, scanResult, status }),
-      },
-      {
-        filename: input.file.name,
-        declaredMimeType: input.file.type || 'application/pdf',
-        bytes,
-        documentKind: spec.documentKind,
-      },
-    );
-    if (stored.status === 'quarantined') {
-      throw new ValidationError('That file did not pass the safety check, so it has not been imported.');
-    }
-    throw new ValidationError(storedNotReadMessage(importType), [
-      { path: 'file', message: `Stored as document ${stored.documentId}; no figures were imported.` },
-    ]);
   }
 
   /*
@@ -450,6 +421,11 @@ export async function startImport(input: StartImportInput): Promise<StartImportR
     ? { ...MONTH_FANOUT_COLUMN_MAP }
     : (fromChecked?.columnMap ?? input.columnMap ?? proposeColumnMap(table, input.importType));
   const transforms = table === null ? {} : await resolveTransforms(db, organizationId, input, columnMap);
+
+  // §5.5, ADR-191: a scan has no text to read, so the model reads the file itself.
+  if (parsed.kind === 'scanned' && checked === undefined) {
+    return startAiReading(input, spec.documentKind, 'application/pdf', bytes, true);
+  }
 
   const uploaded = await uploadDocument(
     {
@@ -496,6 +472,10 @@ export async function startImport(input: StartImportInput): Promise<StartImportR
     // §5.3: the batch exists and says why it has no rows; §5.4's "Read with AI" starts from here.
     const reason = parsed.kind === 'pdf_unparsed' ? parsed.reason : PDF_UNPARSED_MESSAGE;
     await failImportBatch(actor, organizationId, batchId, 'parsing', reason);
+    // ADR-191: the owner chose automatic AI reading, so "Read with AI" is asked for on upload.
+    await enqueueServerJob(actor, {
+      organizationId, jobType: 'document.extract', payload: { document_id: uploaded.documentId, batch_id: batchId },
+    }).catch((cause: unknown) => log.warn('the AI reading of a statement could not be queued', { organizationId, batchId, error: String(cause) }));
     return {
       batchId, documentId: uploaded.documentId, accountsCreated: 0, counterpartiesCreated: 0,
       counts: {}, requiredConfirmations: [],
@@ -574,14 +554,105 @@ export async function startImport(input: StartImportInput): Promise<StartImportR
   };
 }
 
+/** ADR-191: what a batch waiting to be read by AI says, until the rows arrive. */
+export const AI_READING_MESSAGE = 'APX is reading this file with AI. The rows will appear here when it is done — refresh in a minute.';
+
+/** ADR-191: stores a file APX has no reader for, and asks the background worker to read it with AI. */
+async function startAiReading(
+  input: StartImportInput, documentKind: string, fallbackMime: string, bytes: Uint8Array, scanned = false,
+): Promise<StartImportResult> {
+  const { db, organizationId, userId, requestId } = input;
+  const actor = { userId, requestId };
+  const stored = await uploadDocument(
+    {
+      orgId: organizationId, userId, db, requestId,
+      registerDocument: (meta) => registerDocument(actor, organizationId, meta),
+      finalizeUpload: (documentId, byteSize, scanResult, status) =>
+        finalizeUpload(actor, organizationId, { documentId, byteSize, scanResult, status }),
+    },
+    {
+      filename: input.file.name, declaredMimeType: input.file.type || fallbackMime, bytes, documentKind,
+      // A scan has no text layer; the model reads the file itself, so it is ready to be read.
+      ...(scanned ? { readOutsideServer: true } : {}),
+    },
+  );
+  if (stored.status === 'quarantined') {
+    throw new ValidationError('That file did not pass the safety check, so it has not been imported.');
+  }
+  return queueAiReading(input, stored.documentId);
+}
+
+/** ADR-191: a batch for a stored file, waiting for the AI reading the worker will do. */
+async function queueAiReading(input: StartImportInput, documentId: string): Promise<StartImportResult> {
+  const { db, organizationId, userId, requestId } = input;
+  const actor = { userId, requestId };
+  const batchId = await startImportBatch(db, {
+    documentId, importType: input.importType,
+    ...(input.bankAccountId === null ? {} : { bankAccountId: input.bankAccountId }),
+    periodStart: input.periodStart, periodEnd: input.periodEnd, extractionMethod: 'pdf_text',
+  }, requestId);
+  await failImportBatch(actor, organizationId, batchId, 'parsing', AI_READING_MESSAGE);
+  await queueAiCheck(actor, organizationId, batchId, 'read');
+  return {
+    batchId, documentId, accountsCreated: 0, counterpartiesCreated: 0,
+    counts: {}, requiredConfirmations: [],
+    columns: [], columnMap: {}, headerConfirmationRequired: false, parseFailure: AI_READING_MESSAGE,
+  };
+}
+
 /** Queues the AI cross-check of an upload (ADR-191). A failure to queue never fails the upload. */
-async function queueAiCheck(actor: { userId: string; requestId: string }, organizationId: string, batchId: string): Promise<void> {
+async function queueAiCheck(
+  actor: { userId: string; requestId: string }, organizationId: string, batchId: string, mode: 'check' | 'read' = 'check',
+): Promise<void> {
   try {
-    await recordAiCheck(actor, organizationId, batchId, { status: 'queued', requested_by: actor.userId });
+    await recordAiCheck(actor, organizationId, batchId, { status: 'queued', mode, requested_by: actor.userId });
     await enqueueServerJob(actor, { organizationId, jobType: 'import.ai_check' });
   } catch (cause) {
     log.warn('the AI check of an upload could not be queued', { organizationId, batchId, error: String(cause) });
   }
+}
+
+/**
+ * ADR-191: a table the model read from a stored file, through the SAME steps as a parsed upload —
+ * the month fan-out, the proposed map, the accounts it names, validation — with every row marked
+ * as read by AI, to be confirmed page by page before it counts (CD-11).
+ */
+export async function validateAiTable(input: {
+  db: Db; organizationId: string; actor: { userId: string; requestId: string }; batchId: string;
+  importType: ImportType; table: ParsedTable; periodStart: string; periodEnd: string; bankAccountId: string | null;
+  annotateRow: NonNullable<PipelineInput['annotateRow']>;
+}): Promise<{ counts: Record<string, number>; requiredConfirmations: readonly string[] }> {
+  // The month fan-out finds its header among the rows, where a parsed file has it; the model gives
+  // the header apart, so it is tried as the first row too.
+  const fanned = targetFor(input.importType) === 'period_balances'
+    ? fanOutMonthColumns(input.table) ?? fanOutMonthColumns(headerAsRow(input.table))
+    : null;
+  const table = fanned ?? input.table;
+  const columnMap = fanned !== null ? { ...MONTH_FANOUT_COLUMN_MAP } : proposeColumnMap(table, input.importType);
+  const transforms = await resolveTransforms(input.db, input.organizationId, input, columnMap);
+  const shared = { ...input, table, columnMap, transforms };
+  await createMissingReferences(shared);
+  const result = await validateBatch(shared);
+  if (fanned !== null && result.requiredConfirmations.includes('IMP-TB-012')) {
+    await recordBatchConfirmation(input.db, input.batchId, 'IMP-TB-012', { balance_basis: 'movement' }, input.actor.requestId);
+  }
+  return result;
+}
+
+/** A table whose header is its first row, as a file with no recognised header is read. */
+function headerAsRow(table: ParsedTable): ParsedTable {
+  const first = table.rows[0];
+  return {
+    ...table,
+    columns: table.columns.map((_c, i) => `col_${i + 1}`),
+    rows: [
+      {
+        rowNumber: 0, sourceRef: first?.sourceRef.replace(/line:\d+$/u, 'line:0') ?? 'line:0', cells: [...table.columns],
+        ...(first?.sourcePage === undefined ? {} : { sourcePage: first.sourcePage }),
+      },
+      ...table.rows,
+    ],
+  };
 }
 
 export interface ValidateBatchInput {
