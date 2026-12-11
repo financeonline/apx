@@ -14,6 +14,7 @@ export {
 
 export {
   CATEGORY_KEYWORDS,
+  categoryForReportLine,
   normalizeAccountCode,
   normalizeAccountName,
   resolveAccountCategory,

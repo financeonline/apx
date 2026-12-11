@@ -18,6 +18,7 @@ import {
   fanOutMonthColumns, isCalculatedLine, monthOfHeading, MONTH_FANOUT_COLUMN_MAP,
 } from '../../src/modules/imports/domain/month-columns';
 import { storedNameKey } from '../../src/modules/imports/domain/mapping/counterparty';
+import { categoryForReportLine } from '../../src/modules/imports/domain/mapping/category-keywords';
 import type { ParsedTable } from '../../src/modules/imports/domain/pipeline-types';
 
 const ExcelJS =
@@ -195,5 +196,74 @@ describe('files that are not laid out by month are left alone', () => {
   });
   it('months with no account names beside them', () => {
     expect(fanOutMonthColumns(csvTable('Dec 2026,Nov 2026\n100.00,200.00\n'))).toBeNull();
+  });
+});
+
+describe('the section each line is under (owner, 2026-12-11)', () => {
+  // The layout of a Xero "P&L by month": sections in column A, accounts and sub-headings in column B.
+  const REPORT = [
+    'Profit and Loss,,,',
+    'Example Ltd,,,',
+    ',Account,Feb 2026,Jan 2026',
+    'Turnover,,,',
+    ',Labour Sales,"1,000.00",900.00',
+    ',Interest Income,1.00,1.00',
+    'Total Turnover,,"1,001.00",901.00',
+    'Cost of Sales,,,',
+    ',Opening Stock,0.00,50.00',
+    ',Cost of Goods Sold,,',
+    ',Purchase of Parts,400.00,300.00',
+    ',Total Cost of Goods Sold,400.00,300.00',
+    ',Labour Costs,,',
+    ',Direct Wages,200.00,200.00',
+    ',Advertising & Marketing,10.00,10.00',
+    'Total Cost of Sales,,610.00,560.00',
+    ',Gross Profit,391.00,341.00',
+    'Administrative Costs,,,',
+    ',Wages & Salaries,100.00,100.00',
+    ',Employers Taxes,12.00,12.00',
+    ',Depreciation Expense,5.00,5.00',
+    ',Cleaning,3.00,3.00',
+    'Total Administrative Costs,,120.00,120.00',
+    'Finance Costs,,,',
+    ',Bank charges & interest,2.00,2.00',
+    'Total Finance Costs,,2.00,2.00',
+    'Taxation,,,',
+    ',Taxation,20.00,0.00',
+    'Total Taxation,,20.00,0.00',
+  ].join('\n');
+
+  const table = fanOutMonthColumns(csvTable(REPORT))!;
+  const sectionOf = (name: string) => table.rows.find((r) => !r.nonTabular && r.cells[0] === name)?.cells[6];
+
+  it('keeps the outermost heading, not the sub-heading, and closes it at its total', () => {
+    expect(sectionOf('Labour Sales')).toBe('Turnover');
+    expect(sectionOf('Purchase of Parts')).toBe('Cost of Sales');
+    expect(sectionOf('Direct Wages')).toBe('Cost of Sales');
+    expect(sectionOf('Cleaning')).toBe('Administrative Costs');
+    expect(sectionOf('Taxation')).toBe('Taxation');
+  });
+
+  it('categorises every line as the report groups it, narrowing by name only inside the section', () => {
+    const cat = (name: string) => categoryForReportLine(name, sectionOf(name));
+    expect(cat('Labour Sales')).toBe('revenue');
+    expect(cat('Interest Income')).toBe('other_income');
+    expect(cat('Opening Stock')).toBe('cost_of_sales');
+    expect(cat('Purchase of Parts')).toBe('cost_of_sales');
+    // Under Cost of Sales the report counts these in gross profit, whatever their names say.
+    expect(cat('Direct Wages')).toBe('cost_of_sales');
+    expect(cat('Advertising & Marketing')).toBe('cost_of_sales');
+    expect(cat('Wages & Salaries')).toBe('payroll');
+    expect(cat('Employers Taxes')).toBe('payroll');
+    expect(cat('Depreciation Expense')).toBe('depreciation');
+    expect(cat('Cleaning')).toBe('operating_expense');
+    expect(cat('Bank charges & interest')).toBe('interest_expense');
+    expect(cat('Taxation')).toBe('tax_expense');
+  });
+
+  it('guesses nothing without a section it knows', () => {
+    expect(categoryForReportLine('Labour Sales', null)).toBe('uncategorised');
+    expect(categoryForReportLine('Rent', null)).toBe('operating_expense');
+    expect(categoryForReportLine('Labour Sales', 'Fixed Assets')).toBe('uncategorised');
   });
 });

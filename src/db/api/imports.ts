@@ -203,7 +203,7 @@ export const functions: DbFunctions = {
         const code = (str(a.code) ?? '').trim() || null;
         const raw = str(a.standard_category);
         const category = (raw === null || raw === '' ? 'uncategorised' : enumOf(STANDARD_CATEGORIES, raw, 'standard_category_enum')) as StandardCategory;
-        return { name, code, category, key: normalizeName(name) };
+        return { name, code, category, key: normalizeName(name), fromSection: a.from_report_section === true };
       }).filter((a) => a.name !== '');
       // Guards for every key a new account could claim, read before any write.
       const guardRefs = wanted.flatMap((a) => [
@@ -222,15 +222,43 @@ export const functions: DbFunctions = {
         }
         const nameRef = uniqueGuard(db.fs, { orgId }, 'accounts_org_normalized_unique', [a.key]).ref;
         const codeRef = a.code ? uniqueGuard(db.fs, { orgId }, 'accounts_org_code_unique', [a.code]).ref : null;
-        // `on conflict do nothing`: the name or the code is already an account's.
-        if (ws.peek(nameRef) || (codeRef && ws.peek(codeRef))) continue;
-        if (accountsNow.some((t) => t.normalized_name === a.key || (a.code && t.code === a.code))) continue;
+        // `on conflict do nothing`: the name or the code is already an account's — except that the
+        // report section a line is under (owner, 2026-12-11) categorises an account an earlier
+        // import left uncategorised, as long as nobody has categorised or confirmed it since.
+        const existing = accountsNow.find((t) => t.normalized_name === a.key || (a.code && t.code === a.code));
+        if (existing || ws.peek(nameRef) || (codeRef && ws.peek(codeRef))) {
+          if (existing && a.fromSection && a.category !== 'uncategorised' && existing.is_system !== true
+            && existing.standard_category === 'uncategorised' && existing.mapping_confidence === 'unmapped') {
+            const now = nowIso();
+            const after = {
+              ...existing, standard_category: a.category, account_type: standardCategoryAccountType(a.category),
+              mapping_confidence: 'suggested', updated_at: now,
+            };
+            const hcol = orgCollection(db.fs, orgId, 'account_category_history');
+            const open = await ws.query(hcol, hcol.where('account_id', '==', existing.id),
+              (h) => h.account_id === existing.id && (h.valid_to === null || h.valid_to === undefined));
+            for (const h of open) ws.update(orgRow(db.fs, orgId, 'account_category_history', String(h.id)), { valid_to: now });
+            ws.update(orgRow(db.fs, orgId, 'accounts', String(existing.id)), {
+              standard_category: after.standard_category, account_type: after.account_type,
+              mapping_confidence: 'suggested', updated_at: now,
+            });
+            openAccountCategoryHistory(ws, { ...after, created_at: now }, uidOf(db));
+            auditRowChange(ws, rowStamp, 'accounts', 'update', existing, after);
+            auditInto(ws, orgId, stamp, {
+              action: 'account.remapped', targetTable: 'accounts', targetId: String(existing.id),
+              before: { standard_category: 'uncategorised' }, after: { standard_category: a.category },
+              metadata: { batch_id: batchId, source: 'import_report_section' },
+            });
+          }
+          continue;
+        }
         const id = newId();
         const now = nowIso();
         const row = {
           id, organization_id: orgId, code: a.code, name: a.name, normalized_name: a.key,
           account_type: standardCategoryAccountType(a.category), standard_category: a.category, is_system: false,
-          is_active: true, source: 'imported', external_ref: null, mapping_confidence: 'unmapped',
+          is_active: true, source: 'imported', external_ref: null,
+          mapping_confidence: a.fromSection && a.category !== 'uncategorised' ? 'suggested' : 'unmapped',
           created_at: now, updated_at: now, loan_security: null,
         };
         ws.set(orgRow(db.fs, orgId, 'accounts', id), row);
