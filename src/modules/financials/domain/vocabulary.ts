@@ -67,6 +67,7 @@ export const METRIC_LABELS: Readonly<Record<string, { plain: string; technical: 
   },
   supplier_spend: { plain: 'Spent with this supplier', technical: 'Spend by supplier' },
   expense_by_account: { plain: 'Spending by account', technical: 'Expenses by account' },
+  income_by_account: { plain: 'Income by account', technical: 'Income by account' },
   expense_by_category: { plain: 'Spending by type', technical: 'Expenses by category' },
   interest_expense: { plain: 'Interest paid', technical: 'Interest expense' },
   tax_expense: { plain: 'Tax', technical: 'Tax expense' },

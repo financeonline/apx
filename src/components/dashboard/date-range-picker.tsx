@@ -10,16 +10,18 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
  * where I can choose the year, month and date, from where to where — everywhere").
  *
  * The range lives in the URL (`?from=&to=`), like the month (ADR-030): a refresh, a bookmark or a
- * link sent to a colleague opens on the same days. Choosing the second date applies the range; a
- * month button, or Clear, goes back to one month. Other query parameters (an account, a filter)
+ * link sent to a colleague opens on the same days. Changing a date applies the range once both are set;
+ * Clear goes back to the default month. Other query parameters (an account, a filter)
  * are kept; `period` and `page` are dropped, because the range replaces the month and a page number
  * belongs to the old list.
  */
 export function DateRangePicker({
-  from, to, min, max,
+  from, to, min, max, showClear,
 }: {
   from: string | null;
   to: string | null;
+  /** Offer Clear (back to the default month). By default, whenever both dates are set. */
+  showClear?: boolean;
   /** The first day of the earliest month with figures, and the last day of the latest. */
   min?: string;
   max?: string;
@@ -65,7 +67,7 @@ export function DateRangePicker({
         value={draft.to} min={draft.from || min} max={max}
         onChange={(e) => change('to', e.target.value)}
       />
-      {from && to ? (
+      {(showClear ?? Boolean(from && to)) ? (
         <button
           type="button"
           className="rounded-md px-2 py-1 text-sm text-accent hover:bg-accent-soft"

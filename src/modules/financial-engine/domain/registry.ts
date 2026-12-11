@@ -89,6 +89,12 @@ const PNL: readonly MetricDefinition[] = [
     dependencies: [], aggregation: 'sum', asOfDependent: false,
   }),
   define({
+    key: 'income_by_account', label: 'Income by account',
+    description: 'What was earned in this month, by the income account in your chart of accounts.',
+    unit: 'money', family: 'pnl', level: 1, dimensionType: 'account',
+    dependencies: [], aggregation: 'sum', asOfDependent: false,
+  }),
+  define({
     key: 'operating_expenses', label: 'Operating expenses',
     description: 'The running costs of the business: overheads, payroll, marketing and depreciation.',
     unit: 'money', family: 'pnl', level: 2, dimensionType: 'none',

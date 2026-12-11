@@ -188,7 +188,12 @@
  * long_term_borrowing, and loans_secured / loans_unsecured / loans_unmarked (by the account's
  * `loan_security`, never inferred). Every existing value is unchanged.
  */
-export const ENGINE_VERSION = '15.2.0';
+/**
+ * 15.3.0 (ADR-194): MINOR. A new dimensioned metric, `income_by_account`: one snapshot per
+ * income-type account on the ledger and balance bases, the twin of `expense_by_account`, so the
+ * Profit & loss statement can list every income line. Every existing value is unchanged.
+ */
+export const ENGINE_VERSION = '15.3.0';
 
 /** Bumped independently of the engine (§6). */
 /**

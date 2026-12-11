@@ -1,8 +1,9 @@
-import { ChartColumn, Receipt, TrendingUp } from 'lucide-react';
+import { ChartColumn, FileSpreadsheet, Receipt, TrendingUp } from 'lucide-react';
 import { getAccessContext } from '@/modules/tenancy';
 import { PageHeader, Card, CardHeader, CardBody, EmptyState } from '@/components/ui/surfaces';
 import { TableWrap, THead, TBody } from '@/components/ui/table';
-import { categoryLabel, loadPeriodScope, METRIC_LABELS, loadProfitAndLoss, parseDateRange } from '@/modules/dashboard';
+import { categoryLabel, loadPeriodScope, METRIC_LABELS, loadProfitAndLoss, loadPnlStatement, parseDateRange } from '@/modules/dashboard';
+import { StatementTable } from './statement-table';
 import { PeriodHeading } from '../_components/period-heading';
 import { FigureRow, FigureTable } from '../_components/figures';
 import { requirePermission } from '@/app/_lib/authz';
@@ -46,7 +47,10 @@ export default async function ProfitAndLossPage({
     );
   }
 
-  const view = await loadProfitAndLoss(ctx.db, ctx.orgId!, orgSlug, scope, ctx.requestId);
+  const [view, statement] = await Promise.all([
+    loadProfitAndLoss(ctx.db, ctx.orgId!, orgSlug, scope, ctx.requestId),
+    loadPnlStatement(ctx.db, ctx.orgId!, scope, ctx.requestId),
+  ]);
   const comparison = scope.previous?.label ?? 'the previous month';
 
   return (
@@ -60,6 +64,17 @@ export default async function ProfitAndLossPage({
       />
 
       <div className="flex flex-col gap-6">
+        <Card>
+          <CardHeader
+            title="Profit and loss statement"
+            description="Laid out like your accounts: each section with its total for every month. Open a section to see every line in it."
+            icon={<FileSpreadsheet />}
+          />
+          <CardBody className="px-0 py-0">
+            <StatementTable view={statement} />
+          </CardBody>
+        </Card>
+
         <Card>
           <CardHeader
             title="Sales and direct costs"
