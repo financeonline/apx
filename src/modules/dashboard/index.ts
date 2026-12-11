@@ -87,6 +87,8 @@ export {
   loadMoneyIndex,
   loadPeriodScope,
   loadProfitAndLoss,
+  loadPnlStatement,
+  type PnlStatementView,
   scopeDimensioned,
   scopeQuery,
   scopeSnapshots,
@@ -202,3 +204,4 @@ export {
   isoDateOrNull, monthsInRange, monthsLabel, parseDateRange, previousMonths, rangeLabel, rangeVariances, rollUpSnapshots,
   type DateRange,
 } from './domain/range';
+export { buildPnlStatement, type PnlStatement } from './domain/pnl-statement';

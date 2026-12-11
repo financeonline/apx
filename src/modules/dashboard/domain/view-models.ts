@@ -110,6 +110,7 @@ const FAVOURABLE_WHEN_RISING: Readonly<Record<string, boolean>> = {
   cash_outflows: false,
   expense_by_category: false,
   expense_by_account: false,
+  income_by_account: true,
 };
 
 

@@ -717,7 +717,8 @@ export function computePnl(
   const contribution = buildContributionMargin(b, revenue, costOfSales);
   buildMargin(b, 'contribution_margin_ratio', 'contribution_margin', contribution, revenue);
   buildExpenseByCategory(b);
-  buildExpenseByAccount(b);
+  buildByAccount(b, 'expense');
+  buildByAccount(b, 'income');
 
   return b.results;
 }
@@ -1178,12 +1179,14 @@ function buildExpenseByCategory(b: Builder): void {
 }
 
 /**
- * One snapshot per expense-type account (§3.1), and only on a basis that HAS accounts.
+ * One snapshot per expense-type account (§3.1) — `expense_by_account` — and, since 15.3.0 (ADR-194),
+ * one per income-type account — `income_by_account` — and only on a basis that HAS accounts. The
+ * statement on the Profit & loss page lists every line of a section from these.
  *
  * The bank basis categorises a transaction, it does not post it to a nominal account, so per-account
  * figures there would be an invention. It writes per category only.
  */
-function buildExpenseByAccount(b: Builder): void {
+function buildByAccount(b: Builder, side: 'expense' | 'income'): void {
   const basis = b.input.basis.basis;
   if (basis !== 'ledger' && basis !== 'period_balances') return;
   const accountType = new Map(b.input.accounts.map((a) => [a.id, a.accountType]));
@@ -1192,7 +1195,7 @@ function buildExpenseByAccount(b: Builder): void {
     // An amount for an account the chart of accounts does not list falls back to the category's
     // type: the figure is real and must not silently disappear from the breakdown.
     const type = accountType.get(amount.accountId) ?? CATEGORY_ACCOUNT_TYPE[amount.category];
-    if (type !== 'expense') continue;
+    if (type !== side) continue;
     const group = byAccount.get(amount.accountId) ?? { category: amount.category, rows: [] };
     group.rows.push(amount);
     byAccount.set(amount.accountId, group);
@@ -1216,12 +1219,12 @@ function buildExpenseByAccount(b: Builder): void {
       assurance: b.baseAssurance,
     };
     push(b, {
-      key: 'expense_by_account',
+      key: side === 'expense' ? 'expense_by_account' : 'income_by_account',
       unit: 'money',
       figure,
       dimensionType: 'account',
       dimensionId: accountId,
-      evidence: leafEvidence(b.input, b.ctx, [accountId], 'expense'),
+      evidence: leafEvidence(b.input, b.ctx, [accountId], side),
       components: {
         account_id: accountId,
         category: group.category,

@@ -11,6 +11,7 @@ import {
   listBankAccounts, listBankTransactions, type BankAccount, type BankTransaction,
 } from '@/modules/banking';
 import * as repo from '../data/repository';
+import { buildPnlStatement } from '../domain/pnl-statement';
 import {
   monthsInRange, monthsLabel, previousMonths, rangeLabel, rangeVariances, rollUpSnapshots, type DateRange,
 } from '../domain/range';
@@ -466,6 +467,60 @@ export async function loadProfitAndLoss(
     spendingKnown: !(byKey.get('operating_expenses')?.value === null
       && (byKey.get('operating_expenses')?.dataQuality.missing ?? []).includes('no_source_covers_period')),
     below: figuresFor(PNL_BELOW, byKey, scope.period, options),
+  };
+}
+
+/** The statement view: every value formatted with pence, a dash where nothing is known. */
+export interface PnlStatementView {
+  readonly columns: readonly { readonly id: string; readonly label: string }[];
+  /** Shown only when there is more than one month. */
+  readonly showTotal: boolean;
+  readonly rows: ReadonlyArray<{
+    readonly kind: 'section' | 'result';
+    readonly key: string;
+    readonly title: string;
+    readonly amounts: readonly string[];
+    readonly total: string;
+    readonly lines: ReadonlyArray<{
+      readonly id: string; readonly name: string; readonly amounts: readonly string[]; readonly total: string;
+    }>;
+  }>;
+}
+
+/**
+ * The profit and loss laid out as the report the owner uploads (ADR-194): sections down the side,
+ * the months of the page's scope across the top. Each month is that month's own snapshots.
+ */
+export async function loadPnlStatement(
+  db: Db, orgId: string, scope: PeriodScope, requestId?: string,
+): Promise<PnlStatementView> {
+  const months = scope.range ? scope.range.months : [scope.period];
+  const [monthRows, accounts] = await Promise.all([
+    Promise.all(months.map((m) => repo.loadPeriodSnapshots(db, orgId, m.id, requestId))),
+    listAccounts(db, orgId, requestId),
+  ]);
+  const statement = buildPnlStatement({ months, monthRows, accounts });
+  const show = (v: string | null): string => (v === null
+    ? '—'
+    : formatMoney(v, { currency: statement.currency, showMinorUnits: true }));
+  return {
+    columns: statement.columns.map((c) => ({ id: c.id, label: c.label })),
+    showTotal: statement.columns.length > 1,
+    rows: statement.rows.map((row) => ({
+      kind: row.kind,
+      key: row.key,
+      title: row.title,
+      amounts: row.amounts.map(show),
+      total: show(row.total),
+      lines: row.kind === 'section'
+        ? row.lines.map((l) => ({
+          id: l.accountId,
+          name: l.code ? `${l.code} ${l.name}` : l.name,
+          amounts: l.amounts.map(show),
+          total: show(l.total),
+        }))
+        : [],
+    })),
   };
 }
 
