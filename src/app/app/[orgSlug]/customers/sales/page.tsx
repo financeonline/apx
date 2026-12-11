@@ -5,7 +5,7 @@ import { can } from '@/core/permissions';
 import { PageHeader, Card, CardHeader, CardBody, DetailList } from '@/components/ui/surfaces';
 import { TableWrap, THead, TBody, TR, TD } from '@/components/ui/table';
 import { formatDate } from '@/components/labels';
-import { loadPeriodScope, loadSales, SALES_LIST_LIMIT } from '@/modules/dashboard';
+import { loadPeriodScope, loadSales, SALES_LIST_LIMIT, parseDateRange } from '@/modules/dashboard';
 import { PeriodHeading } from '../../money/_components/period-heading';
 import { NewOpportunityForm, MoveStageForm } from './opportunity-forms';
 import { requirePermission } from '@/app/_lib/authz';
@@ -17,13 +17,13 @@ export const dynamic = 'force-dynamic';
  * the revenue the engine later recorded, and the opportunities themselves. Not a CRM — one list,
  * five stages, a customer attached when a deal is won.
  */
-export default async function SalesPage({ params, searchParams }: { params: Promise<{ orgSlug: string }>; searchParams: Promise<{ period?: string }> }) {
+export default async function SalesPage({ params, searchParams }: { params: Promise<{ orgSlug: string }>; searchParams: Promise<{ period?: string; from?: string; to?: string }> }) {
   const { orgSlug } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'customers.view');
   const mayEdit = can(ctx, 'customers.edit');
-  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId);
+  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId, parseDateRange(from, to));
   const view = scope ? await loadSales(ctx.db, ctx.orgId!, orgSlug, scope, ctx.requestId) : null;
   const base = `/app/${orgSlug}/customers/sales`;
 

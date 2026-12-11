@@ -2,7 +2,7 @@ import { Landmark, PencilLine, Wallet } from 'lucide-react';
 import { getAccessContext } from '@/modules/tenancy';
 import { can } from '@/core/permissions';
 import { PageHeader, Card, CardHeader, CardBody, EmptyState, DetailList, Banner } from '@/components/ui/surfaces';
-import { loadBankAccountsForBalances, loadCash, loadPeriodScope } from '@/modules/dashboard';
+import { loadBankAccountsForBalances, loadCash, loadPeriodScope, parseDateRange } from '@/modules/dashboard';
 import { PeriodHeading } from '../_components/period-heading';
 import { FigureTable } from '../_components/figures';
 import { OpeningBalanceForm } from './opening-balance-form';
@@ -24,15 +24,15 @@ export default async function CashPage({
   searchParams,
 }: {
   params: Promise<{ orgSlug: string }>;
-  searchParams: Promise<{ period?: string }>;
+  searchParams: Promise<{ period?: string; from?: string; to?: string }>;
 }) {
   const { orgSlug } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'financials.view');
 
   const [scope, currency] = await Promise.all([
-    loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId),
+    loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId, parseDateRange(from, to)),
     baseCurrency(ctx.db, ctx.orgId!),
   ]);
 

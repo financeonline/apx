@@ -38,6 +38,11 @@ export interface PeriodLabel {
   readonly periodStart: string;
   readonly periodEnd: string;
   readonly isComplete: boolean;
+  /**
+   * Set on the label a from–to range page carries (its last month, relabelled with the range): a
+   * figure's "Why?" then opens the range month by month rather than one month's working.
+   */
+  readonly range?: { readonly from: string; readonly to: string };
 }
 
 export interface ChangeView {
@@ -277,6 +282,8 @@ export function toMetricCard(
     basisText: BASIS_TEXT[row.basis] ?? '',
     period,
     // The "Why?" affordance every number carries (§4).
-    whyHref: evidenceHref(options.orgSlug, row, period.id),
+    whyHref: period.range
+      ? `${evidenceHref(options.orgSlug, row, period.id)}&${new URLSearchParams({ from: period.range.from, to: period.range.to }).toString()}`
+      : evidenceHref(options.orgSlug, row, period.id),
   };
 }

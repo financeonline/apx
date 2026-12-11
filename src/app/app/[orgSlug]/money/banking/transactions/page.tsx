@@ -5,7 +5,7 @@ import { PageHeader, Card, CardHeader, CardBody, EmptyState, Badge } from '@/com
 import { TableWrap, THead, TBody, TR, TD } from '@/components/ui/table';
 import { TOUCH_TARGET } from '@/components/ui/clickable-card';
 import { formatDate } from '@/components/labels';
-import { loadBankTransactionsPage, loadPeriodScope, parseListFilter, type BankingListFilter } from '@/modules/dashboard';
+import { loadBankTransactionsPage, loadPeriodScope, parseListFilter, type BankingListFilter, parseDateRange } from '@/modules/dashboard';
 import { PeriodHeading } from '../../_components/period-heading';
 import { requirePermission } from '@/app/_lib/authz';
 
@@ -30,14 +30,14 @@ export default async function BankTransactionsPage({
   searchParams,
 }: {
   params: Promise<{ orgSlug: string }>;
-  searchParams: Promise<{ period?: string; account?: string; filter?: string; page?: string; recurring?: string }>;
+  searchParams: Promise<{ period?: string; from?: string; to?: string; account?: string; filter?: string; page?: string; recurring?: string }>;
 }) {
   const { orgSlug } = await params;
   const query = await searchParams;
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'banking.view');
 
-  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, query.period ?? null, ctx.requestId);
+  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, query.period ?? null, ctx.requestId, parseDateRange(query.from, query.to));
   if (!scope) {
     return (
       <>
@@ -62,7 +62,8 @@ export default async function BankTransactionsPage({
   const base = `/app/${orgSlug}/money/banking/transactions`;
   const href = (over: { period?: string; account?: string | null; filter?: BankingListFilter; page?: number }) => {
     const p = new URLSearchParams();
-    if (!recurring) p.set('period', over.period ?? scope.period.id);
+    if (!recurring && over.period === undefined && scope.range) { p.set('from', scope.range.from); p.set('to', scope.range.to); }
+    else if (!recurring) p.set('period', over.period ?? scope.period.id);
     if (recurring) p.set('recurring', recurring);
     const acct = over.account === undefined ? view.account?.id : over.account;
     if (acct) p.set('account', acct);

@@ -7,7 +7,7 @@ import { can } from '@/core/permissions';
 import { PageHeader, Card, CardBody, EmptyState, IconBadge, type IconTint } from '@/components/ui/surfaces';
 import { ABOVE_CARD_LINK, CLICKABLE_CARD, CardLink } from '@/components/ui/clickable-card';
 import { PeriodPicker, StatusBadgeView } from '@/components/dashboard';
-import { loadMoneyIndex, loadPeriodScope } from '@/modules/dashboard';
+import { loadMoneyIndex, loadPeriodScope, parseDateRange, scopeQuery } from '@/modules/dashboard';
 import { WhyLink } from './_components/figures';
 import { requirePermission } from '@/app/_lib/authz';
 
@@ -73,14 +73,14 @@ export default async function MoneyPage({
   searchParams,
 }: {
   params: Promise<{ orgSlug: string }>;
-  searchParams: Promise<{ period?: string }>;
+  searchParams: Promise<{ period?: string; from?: string; to?: string }>;
 }) {
   const { orgSlug } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'financials.view');
 
-  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId);
+  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId, parseDateRange(from, to));
 
   if (!scope) {
     return (
@@ -115,6 +115,7 @@ export default async function MoneyPage({
           periods={scope.periods}
           value={scope.period.id}
           hrefFor={(id) => `/app/${orgSlug}/money?period=${id}`}
+          range={scope.range}
         />
       </div>
 
@@ -178,7 +179,7 @@ export default async function MoneyPage({
                     <div className="min-w-0">
                       <h2 className="text-base">
                         <CardLink
-                          href={`${link.href}?period=${scope.period.id}`}
+                          href={`${link.href}?${scopeQuery(scope)}`}
                           // Why a figure is a dash, for a pointer: the link covers the figure itself.
                           title={link.figure?.status.kind === 'not_available' ? link.figure.status.tooltip : undefined}
                           className="underline underline-offset-2 group-hover:text-accent"
@@ -225,7 +226,7 @@ export default async function MoneyPage({
                     <CardLink
                       // Only the balance sheet follows the month picked here: Budget keeps its own list of
                       // budgeted months, and Tax works by VAT quarter and financial year.
-                      href={`/app/${orgSlug}/money/${page.slug}${page.slug === 'balance-sheet' ? `?period=${scope.period.id}` : ''}`}
+                      href={`/app/${orgSlug}/money/${page.slug}${page.slug === 'balance-sheet' ? `?${scopeQuery(scope)}` : ''}`}
                       className="underline underline-offset-2 group-hover:text-accent"
                     >
                       {page.title}

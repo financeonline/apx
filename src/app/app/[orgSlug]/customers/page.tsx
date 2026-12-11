@@ -5,7 +5,7 @@ import { PageHeader, Card, CardHeader, CardBody, Badge } from '@/components/ui/s
 import { TableWrap, THead, TBody, TR, TD } from '@/components/ui/table';
 import { ABOVE_CARD_LINK, CLICKABLE_CARD, CardLink, TOUCH_TARGET } from '@/components/ui/clickable-card';
 import { CustomersNoneEmpty, MetricCard, StatusBadgeView } from '@/components/dashboard';
-import { loadCommercialOverview, loadCustomers, loadPeriodScope } from '@/modules/dashboard';
+import { loadCommercialOverview, loadCustomers, loadPeriodScope, parseDateRange } from '@/modules/dashboard';
 import { PeriodHeading } from '../money/_components/period-heading';
 import { FigureTable, WhyLink } from '../money/_components/figures';
 import { requirePermission } from '@/app/_lib/authz';
@@ -33,14 +33,14 @@ export default async function CustomersPage({
   searchParams,
 }: {
   params: Promise<{ orgSlug: string }>;
-  searchParams: Promise<{ period?: string }>;
+  searchParams: Promise<{ period?: string; from?: string; to?: string }>;
 }) {
   const { orgSlug } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'customers.view');
 
-  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId);
+  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId, parseDateRange(from, to));
   if (!scope) return <CustomersEmpty orgSlug={orgSlug} />;
 
   const [view, commercial] = await Promise.all([

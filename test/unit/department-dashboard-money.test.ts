@@ -66,6 +66,29 @@ describe('the month window', () => {
     expect(buildMonthWindow(all, new Set(), 6, 'current', 'GBP')).toBeNull();
     expect(windowCaption([])).toBe('');
   });
+
+  it('twelve months', () => {
+    const w = buildMonthWindow(all, ids(all), 12, 'current', 'GBP')!;
+    expect(w.months).toHaveLength(12);
+    expect(w.periodCaption).toBe('Oct 2025 – Sep 2026');
+  });
+
+  it('a picked date ends the window at its month (owner, 2026-12-10)', () => {
+    const w = buildMonthWindow(all, withData, 3, 'current', 'GBP', '2026-03-17')!;
+    expect(w.months.map((m) => m.periodId)).toEqual(['p-2026-01', 'p-2026-02', 'p-2026-03']);
+    expect(w.reportingCutoff).toBe('Reporting cutoff · March 2026');
+    // A date after the last month with figures is the latest month; Last Completed still skips an open month.
+    expect(buildMonthWindow(all, withData, 1, 'current', 'GBP', '2026-12-31')!.periodCaption).toBe('Sep 2026');
+    expect(buildMonthWindow(all, withData, 1, 'last', 'GBP', '2026-09-30')!.periodCaption).toBe('Aug 2026');
+    // A date before every month with figures opens on the earliest one, never on an empty window.
+    expect(buildMonthWindow(all, withData, 3, 'current', 'GBP', '2024-01-01')!.periodCaption).toBe('Sep 2025');
+  });
+
+  it('a picked From–To is every month between them, whatever the buttons say', () => {
+    const w = buildMonthWindow(all, withData, 1, 'current', 'GBP', '2026-06-17', '2026-02-03')!;
+    expect(w.periodCaption).toBe('Feb – Jun 2026');
+    expect(w.months).toHaveLength(5);
+  });
 });
 
 describe('Current / Last Completed', () => {
@@ -281,5 +304,11 @@ describe('the activity window (owner, 2026-11-02: activity counted up to today)'
     expect(w.months[1]!.yearEarlierPeriodId).toBe('p-2025-10');
     expect(w.periodCaption).toBe('Sep – Nov 2026');
     expect(w.snapshotLabel).toBe('To date · Nov 2026');
+    // A picked date earlier than today ends the activity months there; a later one is today.
+    const picked = buildActivityWindow(periods, 3, '2026-11-02', 'GBP', '2026-09-15');
+    expect(picked.periodCaption).toBe('Jul – Sep 2026');
+    expect(picked.reportingCutoff).toBe('Activity up to · September 2026');
+    expect(buildActivityWindow(periods, 3, '2026-11-02', 'GBP', '2027-01-01').periodCaption).toBe('Sep – Nov 2026');
+    expect(buildActivityWindow(periods, 3, '2026-11-02', 'GBP', '2026-10-20', '2026-05-01').periodCaption).toBe('May – Oct 2026');
   });
 });

@@ -14,7 +14,7 @@ import { listCounterparties, listInvoices, type Counterparty } from '@/modules/f
 import { varianceKey } from '@/modules/financial-engine';
 import type { MetricCardView, PeriodLabel, SnapshotRow } from '../domain/view-models';
 import * as repo from '../data/repository';
-import { dimensionKeyOf, toFigure, type PeriodScope } from './money';
+import { dimensionKeyOf, scopeDimensioned, scopeSnapshots, toFigure, type PeriodScope } from './money';
 
 /**
  * Commercial Intelligence view models (Phase 14, ADR-102; REQ-CI-01…12; UX brief §20–24).
@@ -62,10 +62,17 @@ const pct = (ratio: string | null) => (ratio === null ? null : formatPercent(rat
 // Shared loaders
 // ---------------------------------------------------------------------------------------------
 
-/** Trailing months of the scope, oldest first (the scope lists newest first). */
+/**
+ * Trailing months of the scope, oldest first (the scope lists newest first). A from–to range is its
+ * own window: the months it covers, however many (owner, 2026-12-10).
+ */
 function trailing(scope: PeriodScope, months: number): PeriodLabel[] {
+  if (scope.range) return [...scope.range.months];
   return [...scope.periods.filter((p) => p.periodStart <= scope.period.periodStart).slice(0, months)].reverse();
 }
+
+/** The months the page's own figures cover: the one month, or every month of the range. */
+const scopeMonthIds = (scope: PeriodScope): string[] => (scope.range ? scope.range.months.map((m) => m.id) : [scope.period.id]);
 
 const windowOf = (periods: readonly PeriodLabel[]) => ({
   periodIds: periods.map((p) => p.id),
@@ -153,13 +160,22 @@ export async function loadProducts(
 ): Promise<ProductsView> {
   const [products, summary, currency] = await Promise.all([
     listProducts(db, orgId, requestId),
-    productPeriodSummary(db, orgId, [scope.period.id], requestId),
+    productPeriodSummary(db, orgId, scopeMonthIds(scope), requestId),
     baseCurrency(db, orgId),
   ]);
   const rows = products
-    .map((p) => productRow(orgSlug, p, figuresFor(summary, p.id, [scope.period.id]), currency))
+    .map((p) => productRow(orgSlug, p, figuresFor(summary, p.id, scopeMonthIds(scope)), currency))
     .sort((a, b) => new Decimal(b.revenueRaw).comparedTo(new Decimal(a.revenueRaw)) || a.name.localeCompare(b.name));
-  const u = summary.unattributed.find((x) => x.period_id === scope.period.id);
+  // A range adds its months' unattributed sales up, like the product figures above.
+  const ids = scopeMonthIds(scope);
+  const parts = summary.unattributed.filter((x) => ids.includes(x.period_id));
+  const u = parts.length === 0 ? undefined : parts.reduce((a, x) => ({
+    ...x,
+    sales_net: new Decimal(a.sales_net).plus(x.sales_net).toFixed(2),
+    attributed: new Decimal(a.attributed).plus(x.attributed).toFixed(2),
+    invoices_without_lines: a.invoices_without_lines + x.invoices_without_lines,
+    invoices: a.invoices + x.invoices,
+  }));
   const unattributedRaw = u ? new Decimal(u.sales_net).minus(u.attributed).toFixed(2) : null;
   return {
     scope, currency, products: rows,
@@ -197,7 +213,7 @@ export async function loadProductDetail(
   const mixTotal = mix.reduce((acc, m) => acc.plus(m.sales), new Decimal(0));
   return {
     scope, currency, product,
-    thisMonth: productRow(orgSlug, product, figuresFor(summary, productId, [scope.period.id]), currency),
+    thisMonth: productRow(orgSlug, product, figuresFor(summary, productId, scopeMonthIds(scope)), currency),
     trend: window.map((p) => {
       const c = productContribution(figuresFor(summary, productId, [p.id]));
       return { periodId: p.id, label: p.label, revenue: money(c.revenue, currency), contribution: c.contribution === null ? null : money(c.contribution, currency, true) };
@@ -475,9 +491,9 @@ export async function loadCommercialOverview(
 ): Promise<CommercialOverview> {
   const twelve = trailing(scope, 12);
   const [headline, shares, revenueRows, products, marketing, sales, counterparties, concSeries] = await Promise.all([
-    repo.loadPeriodSnapshots(db, orgId, scope.period.id, requestId),
-    repo.loadDimensioned(db, orgId, 'customer_revenue_share', [scope.period.id], requestId),
-    repo.loadDimensioned(db, orgId, 'customer_revenue', [scope.period.id], requestId),
+    scopeSnapshots(db, orgId, scope, requestId),
+    scopeDimensioned(db, orgId, 'customer_revenue_share', scope, requestId),
+    scopeDimensioned(db, orgId, 'customer_revenue', scope, requestId),
     loadProducts(db, orgId, orgSlug, scope, requestId),
     loadMarketing(db, orgId, orgSlug, scope, requestId),
     loadSales(db, orgId, orgSlug, scope, requestId),
@@ -536,7 +552,7 @@ export async function loadCommercialOverview(
     topCampaigns: marketing.campaigns.slice(0, 5),
     pipeline: {
       openCount: sales.openCount, openValue: sales.openValue,
-      wonThisMonth: sales.byPeriod.find((p) => p.periodId === scope.period.id)?.won ?? 0,
+      wonThisMonth: sales.byPeriod.filter((p) => scopeMonthIds(scope).includes(p.periodId)).reduce((n, p) => n + p.won, 0),
       conversionNote: sales.conversionNotes[0] ?? null,
       leadToOpportunity: pct(sales.conversion.leadToOpportunity),
       opportunityToCustomer: pct(sales.conversion.opportunityToCustomer),
@@ -565,7 +581,7 @@ export async function loadCustomerCommercial(
 ): Promise<CustomerCommercialView> {
   const window = trailing(scope, 12);
   const [contributionRows, summary, products, opportunities, campaigns, lines, invoiceNets, currency] = await Promise.all([
-    repo.loadDimensioned(db, orgId, 'customer_contribution', [scope.period.id], requestId),
+    scopeDimensioned(db, orgId, 'customer_contribution', scope, requestId),
     productPeriodSummary(db, orgId, window.map((p) => p.id), requestId),
     listProducts(db, orgId, requestId),
     listOpportunities(db, orgId, { counterpartyId: counterparty.id }, requestId),

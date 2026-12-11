@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { TOUCH_TARGET } from '@/components/ui/clickable-card';
 import { toPeriodOptions, type PeriodOptionInput } from './presentation';
+import { DateRangePicker } from './date-range-picker';
 
 /**
  * The month a period-scoped page is showing (UX_ARCHITECTURE.md §5, ADR-030).
@@ -16,12 +17,16 @@ import { toPeriodOptions, type PeriodOptionInput } from './presentation';
  *
  * Only months that carry data are offered (§5), so the picker never leads to an empty page, and the
  * latest complete month — the one Home, Insights and Reports open on (§4) — is marked.
+ *
+ * Beside the months, a From–To calendar (owner, 2026-12-10) picks any days; the page then shows the
+ * months it covers rolled up (`modules/dashboard/domain/range.ts`), and no month button is marked.
  */
 export function PeriodPicker({
   periods,
   value,
   hrefFor,
   label = 'Period',
+  range = null,
 }: {
   /** Months with accepted data, newest first. */
   periods: readonly PeriodOptionInput[];
@@ -29,14 +34,19 @@ export function PeriodPicker({
   /** Where each month lives. The caller owns the route, so the picker works on every page. */
   hrefFor: (periodId: string) => string;
   label?: string;
+  /** The from–to range the page is showing, if any (`?from=&to=`). */
+  range?: { readonly from: string; readonly to: string } | null;
 }) {
-  const options = toPeriodOptions(periods, value);
+  const options = toPeriodOptions(periods, range ? null : value);
+  const starts = periods.map((p) => p.periodStart).filter((d): d is string => typeof d === 'string').sort();
+  const ends = periods.map((p) => p.periodEnd).filter((d): d is string => typeof d === 'string').sort();
 
   if (options.length === 0) {
     return <p className="text-sm text-ink-faint">No months with data yet.</p>;
   }
 
   return (
+    <div className="flex flex-col gap-3">
     <nav aria-label={label} className="flex flex-wrap items-center gap-1.5">
       {options.map((option) => (
         <Link
@@ -67,5 +77,13 @@ export function PeriodPicker({
         </Link>
       ))}
     </nav>
+    <DateRangePicker
+      key={range ? `${range.from}:${range.to}` : 'none'}
+      from={range?.from ?? null}
+      to={range?.to ?? null}
+      min={starts[0]}
+      max={ends[ends.length - 1]}
+    />
+    </div>
   );
 }

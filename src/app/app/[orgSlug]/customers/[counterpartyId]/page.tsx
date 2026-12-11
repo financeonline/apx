@@ -7,7 +7,7 @@ import { can } from '@/core/permissions';
 import { Card, CardHeader, CardBody, Badge } from '@/components/ui/surfaces';
 import { TableWrap, THead, TBody, TR, TD } from '@/components/ui/table';
 import { formatDate } from '@/components/labels';
-import { loadCustomerCommercial, loadCustomerDetail, loadPeriodScope } from '@/modules/dashboard';
+import { loadCustomerCommercial, loadCustomerDetail, loadPeriodScope, parseDateRange } from '@/modules/dashboard';
 import { PeriodHeading } from '../../money/_components/period-heading';
 import { FigureTable } from '../../money/_components/figures';
 import { InvoiceLinesForm } from './lines-form';
@@ -32,10 +32,10 @@ export default async function CustomerPage({
   searchParams,
 }: {
   params: Promise<{ orgSlug: string; counterpartyId: string }>;
-  searchParams: Promise<{ period?: string }>;
+  searchParams: Promise<{ period?: string; from?: string; to?: string }>;
 }) {
   const { orgSlug, counterpartyId } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
   const parsed = CounterpartyId.safeParse(counterpartyId);
   if (!parsed.success) notFound();
 
@@ -43,7 +43,7 @@ export default async function CustomerPage({
   requirePermission(ctx, 'customers.view');
   const mayEdit = can(ctx, 'customers.edit');
 
-  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId);
+  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId, parseDateRange(from, to));
   if (!scope) notFound();
 
   const view = await loadCustomerDetail(

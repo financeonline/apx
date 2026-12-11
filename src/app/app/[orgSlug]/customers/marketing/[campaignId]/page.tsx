@@ -6,7 +6,7 @@ import { can } from '@/core/permissions';
 import { Card, CardHeader, CardBody, Badge, DetailList } from '@/components/ui/surfaces';
 import { TableWrap, THead, TBody, TR, TD } from '@/components/ui/table';
 import { formatDate } from '@/components/labels';
-import { loadCampaignDetail, loadPeriodScope } from '@/modules/dashboard';
+import { loadCampaignDetail, loadPeriodScope, parseDateRange } from '@/modules/dashboard';
 import { PeriodHeading } from '../../../money/_components/period-heading';
 import { SpendForm } from '../marketing-forms';
 import { requirePermission } from '@/app/_lib/authz';
@@ -14,14 +14,14 @@ import { requirePermission } from '@/app/_lib/authz';
 export const dynamic = 'force-dynamic';
 
 /** One campaign (brief §5–§7): spend by month, who was won through it, the credited revenue, CAC with its denominator, the cohort's conversion. */
-export default async function CampaignPage({ params, searchParams }: { params: Promise<{ orgSlug: string; campaignId: string }>; searchParams: Promise<{ period?: string }> }) {
+export default async function CampaignPage({ params, searchParams }: { params: Promise<{ orgSlug: string; campaignId: string }>; searchParams: Promise<{ period?: string; from?: string; to?: string }> }) {
   const { orgSlug, campaignId } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
   if (!/^[0-9a-f-]{36}$/i.test(campaignId)) notFound();
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'customers.view');
   const mayEdit = can(ctx, 'customers.edit');
-  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId);
+  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId, parseDateRange(from, to));
   if (!scope) notFound();
   const view = await loadCampaignDetail(ctx.db, ctx.orgId!, orgSlug, scope, campaignId, ctx.requestId);
   if (!view) notFound();

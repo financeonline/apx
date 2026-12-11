@@ -5,20 +5,20 @@ import { getAccessContext } from '@/modules/tenancy';
 import { Card, CardHeader, CardBody, Badge, DetailList } from '@/components/ui/surfaces';
 import { TableWrap, THead, TBody, TR, TD } from '@/components/ui/table';
 import { formatDate } from '@/components/labels';
-import { loadPeriodScope, loadProductDetail } from '@/modules/dashboard';
+import { loadPeriodScope, loadProductDetail, parseDateRange } from '@/modules/dashboard';
 import { PeriodHeading } from '../../../money/_components/period-heading';
 import { requirePermission } from '@/app/_lib/authz';
 
 export const dynamic = 'force-dynamic';
 
 /** One product or service (brief §22): revenue, cost where recorded, contribution, trend, customer mix, the invoices behind it. */
-export default async function ProductPage({ params, searchParams }: { params: Promise<{ orgSlug: string; productId: string }>; searchParams: Promise<{ period?: string }> }) {
+export default async function ProductPage({ params, searchParams }: { params: Promise<{ orgSlug: string; productId: string }>; searchParams: Promise<{ period?: string; from?: string; to?: string }> }) {
   const { orgSlug, productId } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
   if (!/^[0-9a-f-]{36}$/i.test(productId)) notFound();
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'customers.view');
-  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId);
+  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId, parseDateRange(from, to));
   if (!scope) notFound();
   const view = await loadProductDetail(ctx.db, ctx.orgId!, orgSlug, scope, productId, ctx.requestId);
   if (!view) notFound();

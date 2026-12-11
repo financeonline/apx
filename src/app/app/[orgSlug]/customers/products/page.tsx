@@ -4,7 +4,7 @@ import { getAccessContext } from '@/modules/tenancy';
 import { can } from '@/core/permissions';
 import { PageHeader, Card, CardHeader, CardBody, Badge } from '@/components/ui/surfaces';
 import { TableWrap, THead, TBody, TR, TD } from '@/components/ui/table';
-import { loadPeriodScope, loadProducts } from '@/modules/dashboard';
+import { loadPeriodScope, loadProducts, parseDateRange } from '@/modules/dashboard';
 import { PeriodHeading } from '../../money/_components/period-heading';
 import { ProductForm } from './product-form';
 import { requirePermission } from '@/app/_lib/authz';
@@ -12,13 +12,13 @@ import { requirePermission } from '@/app/_lib/authz';
 export const dynamic = 'force-dynamic';
 
 /** Products and services: revenue by lines, contribution only where a cost line exists (brief §3, §22). */
-export default async function ProductsPage({ params, searchParams }: { params: Promise<{ orgSlug: string }>; searchParams: Promise<{ period?: string }> }) {
+export default async function ProductsPage({ params, searchParams }: { params: Promise<{ orgSlug: string }>; searchParams: Promise<{ period?: string; from?: string; to?: string }> }) {
   const { orgSlug } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'customers.view');
   const mayEdit = can(ctx, 'customers.edit');
-  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId);
+  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId, parseDateRange(from, to));
   const view = scope ? await loadProducts(ctx.db, ctx.orgId!, orgSlug, scope, ctx.requestId) : null;
 
   return (

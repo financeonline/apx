@@ -178,6 +178,8 @@ export default async function HomePage({
                   showReportView={dept === 'analysis'}
                   showScenario={!workflow && dept !== 'clients'}
                   whatIfHref={extras.can.openWhatIf ? extras.links.whatIf : null}
+                  firstDate={dashboard.firstMonth}
+                  lastDate={dashboard.today}
                 />
                 <p className="reporting-cutoff" id="reporting-cutoff" hidden={dept !== 'analysis'}>{view.reportingCutoff}</p>
                 {view.empty ? <div className="dialog-callout" role="status">{view.empty}</div> : null}
@@ -185,7 +187,7 @@ export default async function HomePage({
                 {dept === 'analysis' && extras.keyIndicators ? <KeyReportIndicators panel={extras.keyIndicators} /> : null}
                 <div className="visual-grid">
                   <div className="visual-main">
-                    <MainChart key={`${dept}-${dashParams.months}-${dashParams.view}`} chart={view.chart} meta={meta} />
+                    <MainChart key={`${dept}-${dashParams.months}-${dashParams.view}-${dashParams.from ?? ''}-${dashParams.to ?? 'latest'}`} chart={view.chart} meta={meta} />
                     <MarketingVsRevenue panel={extras.marketing} snapshotLabel={view.snapshotLabel} currency={currency} />
                   </div>
                   <div className="lower-grid">

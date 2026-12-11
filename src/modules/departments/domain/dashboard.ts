@@ -12,7 +12,7 @@ import type { ComplianceCardView } from './data-progress';
 export const DEPARTMENT_IDS = ['analysis', 'banking', 'capture', 'workflow', 'clients'] as const;
 export type DepartmentId = (typeof DEPARTMENT_IDS)[number];
 
-export const PERIOD_MONTHS = [1, 3, 6] as const;
+export const PERIOD_MONTHS = [1, 3, 6, 12] as const;
 export type PeriodMonths = (typeof PERIOD_MONTHS)[number];
 export type ReportView = 'current' | 'last';
 
@@ -20,6 +20,14 @@ export interface DashboardParams {
   readonly dept: DepartmentId;
   readonly months: PeriodMonths;
   readonly view: ReportView;
+  /**
+   * `?from=&to=` (`YYYY-MM-DD`; owner, 2026-12-10): the days picked on the calendar. Figures are
+   * monthly, so the window is the months from `from`'s to the latest month with figures on or before
+   * `to`'s, instead of the 1 / 3 / 6 / 12 buttons. Both null: the buttons' window, ending at the
+   * latest month (Current) or latest complete month (Last Completed).
+   */
+  readonly from: string | null;
+  readonly to: string | null;
 }
 
 /**
@@ -271,6 +279,10 @@ export interface DepartmentDashboard {
   readonly departments: readonly { readonly id: DepartmentId; readonly name: string; readonly caption: string; readonly icon: string }[];
   readonly view: DepartmentView;
   readonly extras: DashboardExtras;
+  /** The first day of the earliest month with figures: the calendar's earliest date. Null when unknown. */
+  readonly firstMonth: string | null;
+  /** Today (UTC), `YYYY-MM-DD`: the calendar's latest date. */
+  readonly today: string;
 }
 
 // ---------------------------------------------------------------------------------------------

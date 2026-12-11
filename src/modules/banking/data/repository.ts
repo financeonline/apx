@@ -60,6 +60,9 @@ export interface BankTransactionFilter {
   readonly transfersOnly?: boolean;
   readonly uncategorisedAccountId?: string;
   readonly recurringGroupId?: string;
+  /** A from–to range of days, inclusive (`YYYY-MM-DD`), for a page scoped to a range. */
+  readonly dateFrom?: string;
+  readonly dateTo?: string;
 }
 
 function toTransaction(r: Row): BankTransaction {
@@ -100,6 +103,8 @@ async function matching(db: Db, orgId: string, filter: BankTransactionFilter): P
   });
   const kept = rows.filter((r) => {
     const amount = new Decimal(String(r.amount));
+    if (filter.dateFrom && String(r.transaction_date) < filter.dateFrom) return false;
+    if (filter.dateTo && String(r.transaction_date) > filter.dateTo) return false;
     if (filter.direction === 'inflow' && !amount.greaterThan(0)) return false;
     if (filter.direction === 'outflow' && !amount.lessThan(0)) return false;
     if (filter.uncategorisedAccountId && !(r.category_account_id === null || r.category_account_id === undefined

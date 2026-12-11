@@ -12,6 +12,8 @@ import { MetricCard, DATA_QUALITY_NOTE_TEXT, StatusBadgeView } from '@/component
 import {
   BANK_SOURCE_SENTENCE, loadBankAccountsForBalances, loadBankingOverview, loadPeriodScope,
   type BankAccountCardView, type NoticeView, type ReconciliationStatus,
+  parseDateRange,
+  scopeQuery,
 } from '@/modules/dashboard';
 import { PeriodHeading } from '../_components/period-heading';
 import { WhyLink } from '../_components/figures';
@@ -39,16 +41,16 @@ export default async function BankingPage({
   searchParams,
 }: {
   params: Promise<{ orgSlug: string }>;
-  searchParams: Promise<{ period?: string }>;
+  searchParams: Promise<{ period?: string; from?: string; to?: string }>;
 }) {
   const { orgSlug } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'banking.view');
   const mayAddAccount = can(ctx, 'financials.edit');
 
   const [scope, currency] = await Promise.all([
-    loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId),
+    loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId, parseDateRange(from, to)),
     baseCurrency(ctx),
   ]);
 
@@ -99,7 +101,7 @@ export default async function BankingPage({
     view.headline.find((f) => f.metricKey === 'cash_outflows'),
     view.headline.find((f) => f.metricKey === 'net_cash_movement'),
   ];
-  const txHref = `/app/${orgSlug}/money/banking/transactions?period=${scope.period.id}`;
+  const txHref = `/app/${orgSlug}/money/banking/transactions?${scopeQuery(scope)}`;
 
   return (
     <>

@@ -34,7 +34,7 @@ export function PeriodHeading({
         action={action}
       />
       <div className="mb-8">
-        <PeriodPicker periods={scope.periods} value={scope.period.id} hrefFor={hrefFor} />
+        <PeriodPicker periods={scope.periods} value={scope.period.id} hrefFor={hrefFor} range={scope.range} />
       </div>
     </>
   );
