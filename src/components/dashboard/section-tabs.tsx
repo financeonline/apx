@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { LinkPending } from './link-pending';
 import { usePathname } from 'next/navigation';
 import { TOUCH_TARGET } from '@/components/ui/clickable-card';
 
@@ -25,13 +26,14 @@ export function SectionTabs({ label, tabs }: { label: string; tabs: readonly { l
           key={tab.href}
           href={tab.href}
           aria-current={tab.href === current ? 'page' : undefined}
-          className={`inline-flex items-center rounded-xl px-4 py-2 font-medium transition-colors ${TOUCH_TARGET} ${
+          className={`relative inline-flex items-center rounded-xl px-4 py-2 font-medium transition-colors ${TOUCH_TARGET} ${
             tab.href === current
               ? 'bg-accent bg-brand-gradient font-semibold text-on-accent shadow-[var(--glow-pill)]'
               : 'text-ink hover:bg-accent-soft hover:text-accent'
           }`}
         >
           {tab.label}
+          <LinkPending />
         </Link>
       ))}
     </nav>
