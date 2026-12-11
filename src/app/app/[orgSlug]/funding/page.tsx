@@ -1,3 +1,5 @@
+import { parseDateRange, rangeLabel } from '@/modules/dashboard';
+import { DateRangePicker } from '@/components/dashboard/date-range-picker';
 import Link from 'next/link';
 import { can } from '@/core/permissions';
 import { notFound } from 'next/navigation';
@@ -89,15 +91,16 @@ function FactorCard({ factor }: { factor: FactorResult }) {
 
 export default async function FundingPage({
   params, searchParams,
-}: { params: Promise<{ orgSlug: string }>; searchParams: Promise<{ period?: string }> }) {
+}: { params: Promise<{ orgSlug: string }>; searchParams: Promise<{ period?: string; from?: string; to?: string }> }) {
   const { orgSlug } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
+  const range = parseDateRange(from, to);
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'reports.view');
 
   let view;
   try {
-    view = await getFundingView(ctx, period);
+    view = await getFundingView(ctx, period, range?.to ?? null);
   } catch (error) {
     if (isMotionError(error) && error.code === 'NOT_FOUND') notFound();
     throw error;
@@ -120,14 +123,26 @@ export default async function FundingPage({
       ) : (
         <>
           {view.months.length > 1 ? (
-            <nav aria-label="Months" className="mt-6 flex flex-wrap gap-2 text-sm">
+            <div className="mt-6 flex flex-col gap-3">
+            <nav aria-label="Months" className="flex flex-wrap gap-2 text-sm">
               {view.months.map((m) => (
-                <Link key={m.periodId} href={`/app/${orgSlug}/funding?period=${m.periodId}`} aria-current={m.periodId === a.periodId ? 'page' : undefined}
-                  className={`inline-flex items-center ${TOUCH_TARGET} ${m.periodId === a.periodId
+                <Link key={m.periodId} href={`/app/${orgSlug}/funding?period=${m.periodId}`} aria-current={!range && m.periodId === a.periodId ? 'page' : undefined}
+                  className={`inline-flex items-center ${TOUCH_TARGET} ${!range && m.periodId === a.periodId
                     ? 'rounded-full bg-accent-soft px-3 py-1 font-medium text-accent'
                     : 'rounded-full px-3 py-1 text-ink-muted transition-colors hover:bg-accent-soft hover:text-accent'}`}>{m.label}</Link>
               ))}
             </nav>
+            <DateRangePicker
+              key={range ? `${range.from}:${range.to}` : 'none'}
+              from={range?.from ?? null} to={range?.to ?? null}
+              min={[...view.months].map((m) => m.start).sort()[0]}
+            />
+            {range ? (
+              <p className="text-sm text-ink-muted">
+                Funding readiness is assessed one finished month at a time, so this shows the latest assessed month up to {rangeLabel({ from: range.to, to: range.to })}: {a.periodLabel}.
+              </p>
+            ) : null}
+            </div>
           ) : null}
 
           <Card className="mt-6"><CardBody className="flex min-w-0 items-start gap-4">

@@ -10,7 +10,7 @@ import { ValidationError } from '@/core/errors';
 import {
   decodeCsvBytes, sniffDelimiter, uploadDocument, validateFile,
 } from '@/modules/documents';
-import { isKnownHeader, storedNameKey, suggestCategory, suggestColumns } from '../domain/mapping';
+import { isKnownHeader, storedNameKey, categoryForReportLine, suggestColumns } from '../domain/mapping';
 import { resolveBankSign, type BankAccountType } from '../domain/transforms/signs';
 import { runPipeline } from '../domain/pipeline';
 import { fanOutMonthColumns, MONTH_FANOUT_COLUMN_MAP } from '../domain/month-columns';
@@ -772,28 +772,53 @@ async function createMissingReferences(
     }
   }
 
+  /*
+   * A report read by month says which section each line is under (`Section`, month-columns.ts), and
+   * that decides its category (`categoryForReportLine`; owner, 2026-12-11). Those names are all sent,
+   * not only the missing ones: an account an earlier import of the same report left `uncategorised`,
+   * and that nobody has categorised since, takes the category too — in SQL, only when it is still
+   * uncategorised and unconfirmed, so a category a person chose is never overwritten.
+   */
+  const sectionOf = sectionsByAccount(input.table);
   const missing: string[] = [...new Set(dryRun.unmappedAccounts)];
-  if (missing.length === 0) return { accounts: 0, counterparties: counterpartiesCreated };
+  const known = new Set(missing.map(storedNameKey));
+  const recategorise = [...sectionOf.keys()].filter((name) => !known.has(storedNameKey(name)));
+  if (missing.length === 0 && recategorise.length === 0) return { accounts: 0, counterparties: counterpartiesCreated };
 
   const accountsCreated = await createImportAccounts(
     db,
     batchId,
-    missing.map((name) => {
-      const suggestion = suggestCategory(name);
+    [...missing, ...recategorise].map((name) => {
+      const section = sectionOf.get(name) ?? null;
       return {
         name,
         /*
-         * Only an EXACT or STRONG keyword match becomes a category. A weak one is a guess, and a
-         * guessed category silently changes which metric an account feeds — so `uncategorised` is
-         * the honest answer and the Accounts page asks a human for a real one (§6.5).
+         * Without a section, only an EXACT or STRONG keyword match becomes a category. A weak one is
+         * a guess, and a guessed category silently changes which metric an account feeds — so
+         * `uncategorised` is the honest answer and the Accounts page asks a human for a real one
+         * (§6.5). Under a section the report itself has said what the line is.
          */
-        standardCategory: suggestion.confidence === 'exact' || suggestion.confidence === 'strong'
-          ? suggestion.category
-          : 'uncategorised',
+        standardCategory: categoryForReportLine(name, section),
+        ...(section === null ? {} : { fromReportSection: true }),
       };
-    }),
+    }).filter((a) => a.fromReportSection === true || known.has(storedNameKey(a.name))),
   );
   return { accounts: accountsCreated, counterparties: counterpartiesCreated };
+}
+
+/** Account name → the report section it was read under, for a table fanned out by month. */
+function sectionsByAccount(table: ParsedTable): Map<string, string> {
+  const out = new Map<string, string>();
+  const nameAt = table.columns.indexOf('Account');
+  const sectionAt = table.columns.indexOf('Section');
+  if (nameAt === -1 || sectionAt === -1) return out;
+  for (const row of table.rows) {
+    if (row.nonTabular === true) continue;
+    const name = row.cells[nameAt]?.trim();
+    const section = row.cells[sectionAt]?.trim();
+    if (name && section && !out.has(name)) out.set(name, section);
+  }
+  return out;
 }
 
 async function loadAccountRefs(

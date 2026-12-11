@@ -7,6 +7,7 @@ import { DataIcon } from './icon';
 import { dashHref } from './href';
 import { FeedbackButton } from './buttons';
 import { ExportButton } from './main-chart';
+import { DateRangePicker } from '@/components/dashboard/date-range-picker';
 import type { ExportMeta } from './export-csv';
 
 /** The welcome band (`section.welcome`): breadcrumb, the two-line headline, greeting, company. */
@@ -41,18 +42,21 @@ export function SectionHeading({ kicker, name, chart, meta }: { kicker: string; 
   );
 }
 
-const PERIODS: ReadonlyArray<readonly [PeriodMonths, string]> = [[1, '1 month'], [3, '3 months'], [6, '6 months']];
+const PERIODS: ReadonlyArray<readonly [PeriodMonths, string]> = [[1, '1 month'], [3, '3 months'], [6, '6 months'], [12, '12 months']];
 const VIEWS: ReadonlyArray<readonly [ReportView, string]> = [['current', 'Current'], ['last', 'Last Completed']];
 
 /**
- * `.controlbar`: the period (1 / 3 / 6 months) and, for Financial Analysis, Current / Last
- * Completed — both are URL state, so the server renders the new window. They stay `<button>`s with
- * `aria-pressed`, as in the prototype (its stylesheet targets `.period-control button`), and navigate
- * on click.
+ * `.controlbar`: the period (1 / 3 / 6 / 12 months), a From–To calendar (year, month and day; owner,
+ * 2026-12-10) and, for Financial Analysis, Current / Last Completed — all URL state, so the server
+ * renders the new window. The period and view stay `<button>`s with `aria-pressed`, as in the
+ * prototype (its stylesheet targets `.period-control button`), and navigate on click. A picked range
+ * replaces the buttons' window, so no period button is pressed then; pressing one, or Current / Last
+ * Completed, goes back to the latest months and clears the range.
  */
-export function ControlBar({ params, homePath, periodCaption, showReportView, showScenario, whatIfHref }: {
+export function ControlBar({ params, homePath, periodCaption, showReportView, showScenario, whatIfHref, firstDate, lastDate }: {
   params: DashboardParams; homePath: string; periodCaption: string;
   showReportView: boolean; showScenario: boolean; whatIfHref: string | null;
+  firstDate: string | null; lastDate: string;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -62,13 +66,19 @@ export function ControlBar({ params, homePath, periodCaption, showReportView, sh
     <div className="controlbar" aria-busy={pending}>
       <div className="period-control" role="group" aria-label="Reporting period">
         {PERIODS.map(([months, label]) => (
-          <button type="button" key={months} data-period={months} aria-pressed={params.months === months} onClick={() => go({ months })}>{label}</button>
+          <button type="button" key={months} data-period={months} aria-pressed={!params.from && params.months === months} onClick={() => go({ months, from: null, to: null })}>{label}</button>
         ))}
       </div>
       <div className="period-control report-view-control" id="report-view-control" role="group" aria-label="Financial reporting view" hidden={!showReportView}>
         {VIEWS.map(([view, label]) => (
-          <button type="button" key={view} data-report-view={view === 'last' ? 'last-completed' : view} aria-pressed={params.view === view} onClick={() => go({ view })}>{label}</button>
+          <button type="button" key={view} data-report-view={view === 'last' ? 'last-completed' : view} aria-pressed={params.view === view} onClick={() => go({ view, from: null, to: null })}>{label}</button>
         ))}
+      </div>
+      <div className="date-control">
+        <DateRangePicker
+          key={params.from && params.to ? `${params.from}:${params.to}` : 'none'}
+          from={params.from} to={params.to} min={firstDate ?? undefined} max={lastDate}
+        />
       </div>
       <span className="period-caption" id="period-caption">{periodCaption}</span>
       <label className="scenario-control" id="scenario-control" hidden={!showScenario}>

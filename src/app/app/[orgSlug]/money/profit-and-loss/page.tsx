@@ -2,7 +2,7 @@ import { ChartColumn, Receipt, TrendingUp } from 'lucide-react';
 import { getAccessContext } from '@/modules/tenancy';
 import { PageHeader, Card, CardHeader, CardBody, EmptyState } from '@/components/ui/surfaces';
 import { TableWrap, THead, TBody } from '@/components/ui/table';
-import { categoryLabel, loadPeriodScope, METRIC_LABELS, loadProfitAndLoss } from '@/modules/dashboard';
+import { categoryLabel, loadPeriodScope, METRIC_LABELS, loadProfitAndLoss, parseDateRange } from '@/modules/dashboard';
 import { PeriodHeading } from '../_components/period-heading';
 import { FigureRow, FigureTable } from '../_components/figures';
 import { requirePermission } from '@/app/_lib/authz';
@@ -21,14 +21,14 @@ export default async function ProfitAndLossPage({
   searchParams,
 }: {
   params: Promise<{ orgSlug: string }>;
-  searchParams: Promise<{ period?: string }>;
+  searchParams: Promise<{ period?: string; from?: string; to?: string }>;
 }) {
   const { orgSlug } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'financials.view');
 
-  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId);
+  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId, parseDateRange(from, to));
 
   if (!scope) {
     return (

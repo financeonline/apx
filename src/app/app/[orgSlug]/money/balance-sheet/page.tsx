@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { Building2, HandCoins, Landmark, ShieldCheck } from 'lucide-react';
 import { getAccessContext } from '@/modules/tenancy';
 import { can } from '@/core/permissions';
-import { loadBalanceSheet, loadPeriodScope } from '@/modules/dashboard';
+import { loadBalanceSheet, loadPeriodScope, parseDateRange } from '@/modules/dashboard';
 import { Banner, Card, CardBody, CardHeader, EmptyState, PageHeader } from '@/components/ui/surfaces';
 import { PeriodHeading } from '../_components/period-heading';
 import { FigureTable } from '../_components/figures';
@@ -20,14 +20,14 @@ export default async function BalanceSheetPage({
   searchParams,
 }: {
   params: Promise<{ orgSlug: string }>;
-  searchParams: Promise<{ period?: string }>;
+  searchParams: Promise<{ period?: string; from?: string; to?: string }>;
 }) {
   const { orgSlug } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'financials.view');
 
-  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId);
+  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId, parseDateRange(from, to));
   if (!scope) {
     return (
       <>

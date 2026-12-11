@@ -25,6 +25,7 @@ export { HealthExplainPanel } from './health-explain';
 export { HealthHistoryChart } from './health-history-chart';
 export { TrendChart } from './trend-chart';
 export { PeriodPicker } from './period-picker';
+export { DateRangePicker } from './date-range-picker';
 export { DataQualityBadge, StatusBadgeView } from './data-quality-badge';
 export { PermissionGate } from './permission-gate';
 export { builtNavItems, permittedNavItems } from './nav';

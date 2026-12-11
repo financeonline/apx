@@ -17,7 +17,7 @@ import { formatValue } from '../domain/view-models';
 import * as repo from '../data/repository';
 import { loadAlertsPage, type AlertView } from './alerts';
 import {
-  CATEGORY_LABELS, TRANSACTION_PAGE_SIZE, accountReference, isUncategorised, toCashAccount,
+  CATEGORY_LABELS, TRANSACTION_PAGE_SIZE, accountReference, isUncategorised, scopeSnapshots, toCashAccount,
   toFigure, toTransactionView, type PeriodScope, type TransactionView,
 } from './money';
 
@@ -81,6 +81,62 @@ export async function loadPeriodSummary(
   db: Db, orgId: string, periodId: string, requestId?: string,
 ): Promise<PeriodSummary> {
   return callApi<PeriodSummary>(db, 'bank_period_summary', { p_org: orgId, p_period: periodId }, requestId);
+}
+
+/**
+ * The summary for a page's scope: one month's, or — for a from–to range — the months' combined:
+ * money and counts added up per account and category, the first and last dates widened, the latest
+ * balance kept, and every statement listed once. Records, not figures, so adding them is listing.
+ */
+export async function loadScopeSummary(db: Db, orgId: string, scope: PeriodScope, requestId?: string): Promise<PeriodSummary> {
+  if (!scope.range) return loadPeriodSummary(db, orgId, scope.period.id, requestId);
+  const months = await Promise.all(scope.range.months.map((m) => loadPeriodSummary(db, orgId, m.id, requestId)));
+  return mergeSummaries(months);
+}
+
+const add = (a: string, b: string): string => new Decimal(a).plus(new Decimal(b)).toFixed(2);
+const earlier = (a: string | null, b: string | null) => (a === null ? b : b === null ? a : a <= b ? a : b);
+const later = (a: string | null, b: string | null) => (a === null ? b : b === null ? a : a >= b ? a : b);
+
+export function mergeSummaries(months: readonly PeriodSummary[]): PeriodSummary {
+  const accounts = new Map<string, SummaryAccount>();
+  const categories = new Map<string, SummaryCategory>();
+  const statements = new Map<string, SummaryStatement>();
+  let latest: PeriodSummary['latest_statement'] = null;
+  for (const m of months) {
+    for (const a of m.accounts) {
+      const was = accounts.get(a.bank_account_id);
+      accounts.set(a.bank_account_id, was === undefined ? a : {
+        bank_account_id: a.bank_account_id,
+        inflow: add(was.inflow, a.inflow), outflow: add(was.outflow, a.outflow),
+        transfers_in: add(was.transfers_in, a.transfers_in), transfers_out: add(was.transfers_out, a.transfers_out),
+        row_count: was.row_count + a.row_count, uncategorised_count: was.uncategorised_count + a.uncategorised_count,
+        transfer_count: was.transfer_count + a.transfer_count,
+        first_date: earlier(was.first_date, a.first_date), last_date: later(was.last_date, a.last_date),
+        ...((a.last_balance_date ?? '') >= (was.last_balance_date ?? '')
+          ? { last_balance_after: a.last_balance_after, last_balance_date: a.last_balance_date }
+          : { last_balance_after: was.last_balance_after, last_balance_date: was.last_balance_date }),
+      });
+    }
+    for (const c of m.categories) {
+      const was = categories.get(c.standard_category);
+      categories.set(c.standard_category, was === undefined ? c : {
+        standard_category: c.standard_category, inflow: add(was.inflow, c.inflow), outflow: add(was.outflow, c.outflow),
+        row_count: was.row_count + c.row_count,
+      });
+    }
+    for (const st of m.statements) statements.set(st.batch_id, st);
+    if (m.latest_statement && (!latest || m.latest_statement.committed_at > latest.committed_at)) latest = m.latest_statement;
+  }
+  return {
+    accounts: [...accounts.values()], categories: [...categories.values()], statements: [...statements.values()],
+    latest_statement: latest, source: 'imported_statements',
+  };
+}
+
+/** The bank-line filter for a page's scope: the month, or the range's exact days. */
+export function scopeTransactionFilter(scope: PeriodScope): { periodId?: string; dateFrom?: string; dateTo?: string } {
+  return scope.range ? { dateFrom: scope.range.from, dateTo: scope.range.to } : { periodId: scope.period.id };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -568,14 +624,14 @@ export async function loadBankingOverview(
   const periodId = scope.period.id;
   const trailing = scope.periods.filter((p) => p.periodStart <= scope.period.periodStart).slice(0, 3).map((p) => p.id);
   const [snapshots, accounts, summary, currency, alerts, series, sample] = await Promise.all([
-    repo.loadPeriodSnapshots(db, orgId, periodId, requestId),
+    scopeSnapshots(db, orgId, scope, requestId),
     listBankAccounts(db, orgId, requestId),
-    loadPeriodSummary(db, orgId, periodId, requestId),
+    loadScopeSummary(db, orgId, scope, requestId),
     baseCurrency(db, orgId),
     loadAlertsPage(db, orgId, orgSlug, { statuses: ['open', 'acknowledged'], periodId, limit: 50 }, requestId),
     repo.loadMetricSeries(db, orgId, ['closing_cash'], trailing, requestId),
     // A bounded sample of the month, for the transfer look-alike count only.
-    listBankTransactions(db, orgId, { periodId }, { limit: 500, offset: 0 }, requestId),
+    listBankTransactions(db, orgId, scopeTransactionFilter(scope), { limit: 500, offset: 0 }, requestId),
   ]);
   const byKey = index(snapshots);
   const options = { orgSlug, comparisonLabel: scope.previous?.label ?? 'the previous month' };
@@ -697,7 +753,7 @@ export async function loadBankTransactionsPage(
     ? { id: query.accountId, name: names.get(query.accountId)! } : null;
 
   const filter: BankTransactionFilter = {
-    ...(query.recurringGroupId ? { recurringGroupId: query.recurringGroupId } : { periodId: scope.period.id }),
+    ...(query.recurringGroupId ? { recurringGroupId: query.recurringGroupId } : scopeTransactionFilter(scope)),
     ...(account ? { bankAccountId: account.id } : {}),
     ...(query.filter === 'in' ? { direction: 'inflow' as const } : {}),
     ...(query.filter === 'out' ? { direction: 'outflow' as const } : {}),

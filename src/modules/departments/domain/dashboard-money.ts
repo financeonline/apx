@@ -48,12 +48,17 @@ export function windowCaption(months: readonly { readonly periodStart: string }[
  * `periodId` is then the month itself (`ym:2026-11`), which no figure reader ever looks up.
  */
 export function buildActivityWindow(
-  periods: readonly PeriodLike[], months: number, today: string, currency: string,
+  periods: readonly PeriodLike[], months: number, today: string, currency: string, to: string | null = null,
+  from: string | null = null,
 ): MonthWindow {
   const byMonth = new Map(periods.map((p) => [p.periodStart.slice(0, 7), p]));
-  const end = yearMonthOf(today);
+  // A picked date earlier than today ends the activity months there too; a later one is today.
+  const endsEarlier = to !== null && to < today;
+  const end = yearMonthOf(endsEarlier ? to : today);
   const picked: WindowMonth[] = [];
-  for (let i = months - 1; i >= 0; i -= 1) {
+  const span = from === null || from > (endsEarlier ? to! : today) ? months
+    : (end.year - yearMonthOf(from).year) * 12 + (end.month - yearMonthOf(from).month) + 1;
+  for (let i = span - 1; i >= 0; i -= 1) {
     const ym = addMonths(end, -i);
     const key = ymKey(ym);
     const period = byMonth.get(key);
@@ -71,7 +76,7 @@ export function buildActivityWindow(
     months: picked,
     periodCaption: windowCaption(picked),
     snapshotLabel: `To date · ${periodLabel(end)}`,
-    reportingCutoff: `Activity up to today · ${periodLabelLong(end)}`,
+    reportingCutoff: endsEarlier ? `Activity up to · ${periodLabelLong(end)}` : `Activity up to today · ${periodLabelLong(end)}`,
     currency,
   };
 }
@@ -84,9 +89,16 @@ export function buildActivityWindow(
  */
 export function buildMonthWindow(
   periods: readonly PeriodLike[], withData: ReadonlySet<string>, months: number, view: ReportView, currency: string,
+  to: string | null = null,
+  from: string | null = null,
 ): MonthWindow | null {
   const newest = [...periods].sort((a, b) => b.periodStart.localeCompare(a.periodStart));
-  const anchor = newest.find((p) => withData.has(p.id) && (view === 'current' || p.isComplete));
+  const fits = (p: PeriodLike): boolean => withData.has(p.id) && (view === 'current' || p.isComplete);
+  // A picked date ends the window at its month; a date before every month with figures opens on the
+  // earliest such month rather than on an empty window.
+  const toMonth = to?.slice(0, 7) ?? null;
+  const anchor = toMonth === null ? newest.find(fits)
+    : newest.find((p) => fits(p) && p.periodStart.slice(0, 7) <= toMonth) ?? [...newest].reverse().find(fits);
   if (anchor === undefined) return null;
   const byMonth = new Map(newest.map((p) => [p.periodStart.slice(0, 7), p]));
   const anchorYm = yearMonthOf(anchor.periodStart);
@@ -110,14 +122,17 @@ export function buildMonthWindow(
     return firstWithData < 0 ? picked : picked.slice(firstWithData);
   };
 
-  const selected = take(months);
+  // A picked From: every month from its month to the anchor, whatever the buttons say.
+  const count = from === null ? months
+    : Math.max(1, (anchorYm.year - yearMonthOf(from).year) * 12 + (anchorYm.month - yearMonthOf(from).month) + 1);
+  const selected = take(count);
   return {
     months: selected,
     periodCaption: windowCaption(selected),
     snapshotLabel: `${view === 'current' ? 'Current' : 'Last Completed'} · ${periodLabel(anchorYm)}`,
     reportingCutoff: `Reporting cutoff · ${periodLabelLong(anchorYm)}`,
     currency,
-    recent: take(Math.max(RECENT_MONTH_COUNT, months)).slice(-RECENT_MONTH_COUNT),
+    recent: take(Math.max(RECENT_MONTH_COUNT, count)).slice(-RECENT_MONTH_COUNT),
   };
 }
 

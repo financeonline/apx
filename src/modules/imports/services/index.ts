@@ -204,7 +204,11 @@ export async function confirmPdfPage(
 export async function createImportAccounts(
   db: Db,
   batchId: string,
-  accounts: ReadonlyArray<{ name: string; code?: string | null; standardCategory?: string | null }>,
+  accounts: ReadonlyArray<{
+    name: string; code?: string | null; standardCategory?: string | null;
+    /** The category comes from the report section the line is under (owner, 2026-12-11). */
+    fromReportSection?: boolean;
+  }>,
   requestId?: string,
 ): Promise<number> {
   if (accounts.length === 0) return 0;
@@ -214,6 +218,7 @@ export async function createImportAccounts(
       name: a.name,
       code: a.code ?? null,
       standard_category: a.standardCategory ?? null,
+      from_report_section: a.fromReportSection === true,
     })),
   }, requestId);
 }

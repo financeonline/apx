@@ -29,12 +29,19 @@
  *
  * Row numbers are re-issued 1…n in reading order (line, then column): a batch needs them unique,
  * and one source line now yields several rows. The source line is kept on every row ("Line").
+ *
+ * Each account row also keeps the SECTION it sits under ("Turnover", "Cost of Sales",
+ * "Administrative Costs"; owner, 2026-12-11): the report's own statement of what the line is, which
+ * the import uses to categorise an account its name alone does not settle ("Labour Sales", "Direct
+ * Wages"). A section is a heading in the outermost label column; a heading indented like the
+ * accounts ("Cost of Goods Sold" inside "Cost of Sales") is a sub-heading and keeps the section, and
+ * an outermost total ("Total Turnover") closes it.
  */
 
 import type { ParsedRow, ParsedTable, TargetField } from './pipeline-types';
 
 /** The columns of a fanned-out table. Fixed, so the column map is too. */
-export const MONTH_FANOUT_COLUMNS = ['Account', 'Month', 'Amount', 'Period start', 'Period end', 'Line'] as const;
+export const MONTH_FANOUT_COLUMNS = ['Account', 'Month', 'Amount', 'Period start', 'Period end', 'Line', 'Section'] as const;
 
 /** How the fanned-out columns map onto `period_balances` (§6.1: account + closing balance). */
 export const MONTH_FANOUT_COLUMN_MAP: Readonly<Record<string, TargetField>> = {
@@ -164,9 +171,15 @@ function findHeader(rows: readonly ParsedRow[]): Header | null {
 
 /** The line's label: the last text cell to the left of the months (Xero indents accounts one column). */
 function labelOf(cells: readonly (string | null)[], firstMonthColumn: number): string | null {
+  const column = labelColumnOf(cells, firstMonthColumn);
+  return column === null ? null : cells[column]!.trim();
+}
+
+/** The column the line's label is in, or null when it has none. */
+function labelColumnOf(cells: readonly (string | null)[], firstMonthColumn: number): number | null {
   for (let c = firstMonthColumn - 1; c >= 0; c -= 1) {
     const cell = cells[c];
-    if (cell !== null && cell !== undefined && cell.trim() !== '' && !isFigure(cell)) return cell.trim();
+    if (cell !== null && cell !== undefined && cell.trim() !== '' && !isFigure(cell)) return c;
   }
   return null;
 }
@@ -184,6 +197,13 @@ export function fanOutMonthColumns(table: ParsedTable): ParsedTable | null {
   const width = MONTH_FANOUT_COLUMNS.length;
   const out: ParsedRow[] = [];
   let accountLines = 0;
+  // The heading the account lines are under; see the file comment.
+  let section: string | null = null;
+  // Sections are headings in the outermost label column. With one label column every heading is one.
+  const outermost = (cells: readonly (string | null)[]): boolean => {
+    const column = labelColumnOf(cells, header.firstMonthColumn);
+    return column !== null && (header.firstMonthColumn === 1 || column === 0);
+  };
 
   const keep = (row: ParsedRow, reason: string): void => {
     out.push({
@@ -210,10 +230,12 @@ export function fanOutMonthColumns(table: ParsedTable): ParsedTable | null {
     const label = labelOf(row.cells, header.firstMonthColumn);
     const figures = monthColumns.filter(([c]) => isFigure(row.cells[c]));
     if (figures.length === 0) {
+      if (label !== null && outermost(row.cells) && !isCalculatedLine(label)) section = label;
       keep(row, 'A heading inside the report, with no figures; it has been kept for reference but not imported.');
       return;
     }
     if (label !== null && isCalculatedLine(label)) {
+      if (outermost(row.cells)) section = null;
       keep(row, `"${label}" is a total the report works out from the lines above it. APX works it out too, so it is not imported — importing it would count those figures twice.`);
       return;
     }
@@ -222,7 +244,7 @@ export function fanOutMonthColumns(table: ParsedTable): ParsedTable | null {
       out.push({
         rowNumber: out.length + 1,
         sourceRef: row.sourceRef,
-        cells: [label, headingCells[c]?.trim() ?? null, row.cells[c] ?? null, month.start, month.end, String(row.rowNumber)],
+        cells: [label, headingCells[c]?.trim() ?? null, row.cells[c] ?? null, month.start, month.end, String(row.rowNumber), section],
         ...(row.hidden === true ? { hidden: true } : {}),
         ...(row.sourcePage === undefined ? {} : { sourcePage: row.sourcePage }),
       });

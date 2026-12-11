@@ -15,7 +15,7 @@ import { FACTOR_NAMES } from '../domain/config';
 
 export interface FundingView {
   readonly state: 'preparing' | 'no_eligible_period' | 'ready';
-  readonly months: readonly { readonly periodId: string; readonly label: string }[];
+  readonly months: readonly { readonly periodId: string; readonly label: string; readonly start: string }[];
   readonly assessment: {
     readonly id: string;
     readonly periodId: string;
@@ -46,7 +46,11 @@ export async function fundingEnabled(ctx: AccessContext): Promise<boolean> {
   return (org?.features as Record<string, unknown> | undefined)?.funding_readiness === true;
 }
 
-export async function getFundingView(ctx: AccessContext, periodId?: string): Promise<FundingView> {
+/**
+ * `asAt` (a picked To date, `YYYY-MM-DD`; owner 2026-12-10): an assessment is of one finished month,
+ * so a from–to range shows the latest assessed month on or before its end.
+ */
+export async function getFundingView(ctx: AccessContext, periodId?: string, asAt?: string | null): Promise<FundingView> {
   assertCan(ctx, 'reports.view');
   const orgId = ctx.orgId;
   if (!orgId || !(await fundingEnabled(ctx))) throw new NotFound();
@@ -65,7 +69,9 @@ export async function getFundingView(ctx: AccessContext, periodId?: string): Pro
     return { state: complete.length > 0 ? 'preparing' : 'no_eligible_period', months: [], assessment: null };
   }
 
-  const chosen = periodId === undefined ? rows[0]! : rows.find((r) => r.periodId === periodId);
+  const chosen = asAt
+    ? rows.find((r) => r.start <= asAt) ?? rows[rows.length - 1]!
+    : periodId === undefined ? rows[0]! : rows.find((r) => r.periodId === periodId);
   if (chosen === undefined) throw new NotFound();
 
   const [assessments, bundles] = await Promise.all([
@@ -82,7 +88,7 @@ export async function getFundingView(ctx: AccessContext, periodId?: string): Pro
   };
   return {
     state: 'ready',
-    months: rows.map((m) => ({ periodId: m.periodId, label: m.label })),
+    months: rows.map((m) => ({ periodId: m.periodId, label: m.label, start: m.start })),
     assessment: {
       id: r.id, periodId: r.period_id, periodLabel: chosen.label, status: r.overall_status, score: r.overall_score, band: r.band,
       dataCoveragePercent: r.data_coverage_percent, factorsUsed: r.factors_used,

@@ -4,7 +4,7 @@ import { getAccessContext } from '@/modules/tenancy';
 import { can } from '@/core/permissions';
 import { PageHeader, Card, CardHeader, CardBody, Badge } from '@/components/ui/surfaces';
 import { TableWrap, THead, TBody, TR, TD } from '@/components/ui/table';
-import { loadMarketing, loadPeriodScope } from '@/modules/dashboard';
+import { loadMarketing, loadPeriodScope, parseDateRange } from '@/modules/dashboard';
 import { PeriodHeading } from '../../money/_components/period-heading';
 import { ChannelForm, CampaignForm } from './marketing-forms';
 import { requirePermission } from '@/app/_lib/authz';
@@ -15,13 +15,13 @@ export const dynamic = 'force-dynamic';
  * Marketing (brief §5–§6): spend a person recorded against revenue credited only through won
  * opportunities. A campaign with no won opportunity says so — nothing is spread across it.
  */
-export default async function MarketingPage({ params, searchParams }: { params: Promise<{ orgSlug: string }>; searchParams: Promise<{ period?: string }> }) {
+export default async function MarketingPage({ params, searchParams }: { params: Promise<{ orgSlug: string }>; searchParams: Promise<{ period?: string; from?: string; to?: string }> }) {
   const { orgSlug } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'customers.view');
   const mayEdit = can(ctx, 'customers.edit');
-  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId);
+  const scope = await loadPeriodScope(ctx.db, ctx.orgId!, period ?? null, ctx.requestId, parseDateRange(from, to));
   const view = scope ? await loadMarketing(ctx.db, ctx.orgId!, orgSlug, scope, ctx.requestId) : null;
   const base = `/app/${orgSlug}/customers/marketing`;
 

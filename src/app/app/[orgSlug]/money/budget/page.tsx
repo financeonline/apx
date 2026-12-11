@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { ListChecks } from 'lucide-react';
 import { formatMoney, formatPercent } from '@/core/money';
-import { categoryLabel, missingReasonText } from '@/modules/dashboard';
+import { categoryLabel, missingReasonText, parseDateRange } from '@/modules/dashboard';
+import { DateRangePicker } from '@/components/dashboard/date-range-picker';
 import { getBudgetView, type BudgetLineKey } from '@/modules/budgets';
 import { getAccessContext } from '@/modules/tenancy';
 import { can } from '@/core/permissions';
@@ -44,13 +45,13 @@ const CATEGORY_NAME = (category: string) => categoryLabel(category);
 
 export default async function BudgetPage({
   params, searchParams,
-}: { params: Promise<{ orgSlug: string }>; searchParams: Promise<{ period?: string }> }) {
+}: { params: Promise<{ orgSlug: string }>; searchParams: Promise<{ period?: string; from?: string; to?: string }> }) {
   const { orgSlug } = await params;
-  const { period } = await searchParams;
+  const { period, from, to } = await searchParams;
   const ctx = await getAccessContext(orgSlug);
   requirePermission(ctx, 'financials.view');
 
-  const view = await getBudgetView(ctx, period);
+  const view = await getBudgetView(ctx, period, parseDateRange(from, to));
   const money = (value: string) => formatMoney(value, { currency: view.currency, showMinorUnits: true });
 
   if (view.period === null) {
@@ -78,15 +79,28 @@ export default async function BudgetPage({
         description="Are you on track with your plan? Each line shows what you budgeted, what actually happened (the same figure as on Profit & loss), and the gap between them."
       />
       {view.months.length > 1 ? (
-        <nav aria-label="Budget months" className="mb-6 flex flex-wrap gap-2 text-sm">
+        <div className="mb-6 flex flex-col gap-3">
+        <nav aria-label="Budget months" className="flex flex-wrap gap-2 text-sm">
           {view.months.map((m) => (
             <Link key={m.id} href={`/app/${orgSlug}/money/budget?period=${m.id}`}
-              aria-current={m.id === view.period?.id ? 'page' : undefined}
-              className={`inline-flex items-center ${TOUCH_TARGET} ${m.id === view.period?.id ? 'rounded-full bg-accent-soft px-3 py-1 font-medium text-accent' : 'rounded-full bg-surface-sunken px-3 py-1 text-ink-muted transition-colors hover:bg-accent-soft hover:text-accent'}`}>
+              aria-current={!view.range && m.id === view.period?.id ? 'page' : undefined}
+              className={`inline-flex items-center ${TOUCH_TARGET} ${!view.range && m.id === view.period?.id ? 'rounded-full bg-accent-soft px-3 py-1 font-medium text-accent' : 'rounded-full bg-surface-sunken px-3 py-1 text-ink-muted transition-colors hover:bg-accent-soft hover:text-accent'}`}>
               {m.label}
             </Link>
           ))}
         </nav>
+        <DateRangePicker
+          key={view.range ? `${view.range.from}:${view.range.to}` : 'none'}
+          from={view.range?.from ?? null} to={view.range?.to ?? null}
+          min={[...view.months].map((m) => m.periodStart).sort()[0]}
+          max={[...view.months].map((m) => m.periodEnd).sort().at(-1)}
+        />
+        </div>
+      ) : null}
+      {view.range ? (
+        <p className="mb-4 text-sm text-ink-muted">
+          The budget and the actual figures of the {view.range.months.length} budgeted month{view.range.months.length === 1 ? '' : 's'} in this range, added up.
+        </p>
       ) : null}
       {view.period.isComplete ? null : (
         <p className="mb-4 text-sm text-ink-muted">This month is not over, so its actual figures are still moving.</p>

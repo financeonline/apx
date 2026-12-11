@@ -88,6 +88,8 @@ export const CATEGORY_KEYWORDS: readonly KeywordRule[] = [
   { keyword: 'national insurance', category: 'payroll' },
   { keyword: 'employers ni', category: 'payroll' },
   { keyword: 'staff costs', category: 'payroll' },
+  { keyword: 'employers taxes', category: 'payroll' },
+  { keyword: 'employer taxes', category: 'payroll' },
 
   // marketing
   { keyword: 'marketing', category: 'marketing' },
@@ -354,4 +356,64 @@ export function resolveAccountCategory(input: AccountResolutionInput): AccountRe
     matchedKeyword: suggestion.matchedKeyword,
     normalizedName,
   };
+}
+
+/**
+ * The part of a profit and loss report a section heading names (owner, 2026-12-11): "Turnover",
+ * "Cost of Sales", "Administrative Costs", "Finance Costs", "Taxation". Null for anything else — a
+ * balance sheet's "Fixed Assets", or a heading this does not know — so nothing is guessed from it.
+ */
+type ReportBlock = 'income' | 'cost_of_sales' | 'overheads' | 'finance' | 'tax';
+
+const SECTION_BLOCKS: ReadonlyArray<readonly [RegExp, ReportBlock]> = [
+  [/^(turnover|revenue|sales|income|trading income|operating income)$/, 'income'],
+  [/^(cost of sales|cost of goods sold|direct costs|cogs)$/, 'cost_of_sales'],
+  [/^(administrative|admin|operating|overhead|general and administrative|other operating|distribution|selling and distribution)( costs| expenses| overheads)?$|^(overheads|expenses|operating expenses|less operating expenses)$/, 'overheads'],
+  [/^(finance|financing|interest)( costs| expenses| charges)?$/, 'finance'],
+  [/^(taxation|tax|corporation tax|income tax)( on profit| charge)?$/, 'tax'],
+];
+
+function blockOf(section: string): ReportBlock | null {
+  const s = normalizeAccountName(section);
+  for (const [pattern, block] of SECTION_BLOCKS) if (pattern.test(s)) return block;
+  return null;
+}
+
+/** Categories that can stand for a line inside each block: the line's own name may narrow, never move it. */
+const WITHIN: Readonly<Record<ReportBlock, readonly StandardCategory[]>> = {
+  income: ['revenue', 'other_income'],
+  cost_of_sales: ['cost_of_sales'],
+  overheads: ['operating_expense', 'payroll', 'marketing', 'depreciation'],
+  finance: ['interest_expense'],
+  tax: ['tax_expense'],
+};
+
+const BLOCK_DEFAULT: Readonly<Record<ReportBlock, StandardCategory>> = {
+  income: 'revenue',
+  cost_of_sales: 'cost_of_sales',
+  overheads: 'operating_expense',
+  finance: 'interest_expense',
+  tax: 'tax_expense',
+};
+
+/**
+ * An account's category from its name AND the report section it sits under (owner, 2026-12-11).
+ *
+ * The section is the report's own statement of what a line is, so it is not a guess: every line under
+ * "Turnover" is income, whatever its name ("Labour Sales", "Car Hire Sales"), and every line under
+ * "Cost of Sales" is a direct cost, even "Advertising & Marketing" or "Direct Wages" — that is how
+ * the report adds up its gross profit. The line's own name only narrows the category inside the
+ * section ("Wages & Salaries" under "Administrative Costs" is payroll; "Interest Income" under
+ * "Turnover" is other income), and never moves a line out of it.
+ *
+ * With no section, or one this does not know, it is the name alone: an exact or strong match, else
+ * `uncategorised` for a human to settle — the rule `createMissingReferences` already applied.
+ */
+export function categoryForReportLine(name: string, section: string | null | undefined): StandardCategory {
+  const own = suggestCategory(name);
+  const block = section ? blockOf(section) : null;
+  if (block === null) {
+    return own.confidence === 'exact' || own.confidence === 'strong' ? own.category : 'uncategorised';
+  }
+  return own.confidence !== 'none' && WITHIN[block].includes(own.category) ? own.category : BLOCK_DEFAULT[block];
 }

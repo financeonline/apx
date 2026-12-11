@@ -16,8 +16,8 @@ import type { DashboardParams, MonthWindow } from '../../domain/dashboard';
  * it a second time.
  */
 export async function loadWindowAndPeriods(
-  ctx: AccessContext, params: Pick<DashboardParams, 'months' | 'view'>,
-): Promise<{ window: MonthWindow | null; periods: readonly PeriodLabel[] }> {
+  ctx: AccessContext, params: Pick<DashboardParams, 'months' | 'view'> & { readonly from?: string | null; readonly to?: string | null },
+): Promise<{ window: MonthWindow | null; periods: readonly PeriodLabel[]; firstMonth: string | null }> {
   const orgId = ctx.orgId;
   if (!orgId) throw new NotFound();
   const [periods, withData, basics] = await Promise.all([
@@ -25,7 +25,13 @@ export async function loadWindowAndPeriods(
     loadPeriodsWithData(ctx.db, orgId, ctx.requestId),
     repo.organisationBasics(ctx.db, orgId),
   ]);
-  return { window: buildMonthWindow(periods, await withActivity(ctx, orgId, withData), params.months, params.view, basics.currency), periods };
+  const active = await withActivity(ctx, orgId, withData);
+  const starts = periods.filter((p) => active.has(p.id)).map((p) => p.periodStart).sort();
+  return {
+    window: buildMonthWindow(periods, active, params.months, params.view, basics.currency, params.to ?? null, params.from ?? null),
+    periods,
+    firstMonth: starts[0] ?? null,
+  };
 }
 
 /** The headline figures that say a month had activity: sales, or money in or out of the bank. */
@@ -45,6 +51,6 @@ async function withActivity(ctx: AccessContext, orgId: string, withData: Readonl
   return active.size > 0 ? active : withData;
 }
 
-export async function loadWindow(ctx: AccessContext, params: Pick<DashboardParams, 'months' | 'view'>): Promise<MonthWindow | null> {
+export async function loadWindow(ctx: AccessContext, params: Pick<DashboardParams, 'months' | 'view'> & { readonly from?: string | null; readonly to?: string | null }): Promise<MonthWindow | null> {
   return (await loadWindowAndPeriods(ctx, params)).window;
 }

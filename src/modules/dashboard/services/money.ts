@@ -12,6 +12,9 @@ import {
 } from '@/modules/banking';
 import * as repo from '../data/repository';
 import {
+  monthsInRange, monthsLabel, previousMonths, rangeLabel, rangeVariances, rollUpSnapshots, type DateRange,
+} from '../domain/range';
+import {
   changeFrom, formatValue, toMetricCard,
   type MetricCardView, type PeriodLabel, type SnapshotRow,
 } from '../domain/view-models';
@@ -41,6 +44,20 @@ export interface PeriodScope {
   readonly previous: PeriodLabel | null;
   /** Only months with computed figures, newest first — what the period picker may offer (§5). */
   readonly periods: readonly PeriodLabel[];
+  /**
+   * A from–to range picked on the calendar (owner, 2026-12-10), or null for one month. With a range,
+   * `period` is the LAST month the range touches, relabelled with the range ("Jan – Jun 2026"), so
+   * a balance reads as at the end and a link still names a real month; `previous` is the same
+   * number of months just before, when they all have figures. `scopeSnapshots` rolls the months up.
+   */
+  readonly range: ScopeRange | null;
+}
+
+export interface ScopeRange extends DateRange {
+  /** The months with figures the range touches, oldest first. */
+  readonly months: readonly PeriodLabel[];
+  /** As many months just before it, oldest first, or null (`previousMonths`). */
+  readonly previousMonths: readonly PeriodLabel[] | null;
 }
 
 /**
@@ -76,19 +93,80 @@ export function previousPeriodOf(
 }
 
 export async function loadPeriodScope(
-  db: Db, orgId: string, requested?: string | null, requestId?: string,
+  db: Db, orgId: string, requested?: string | null, requestId?: string, range?: DateRange | null,
 ): Promise<PeriodScope | null> {
   const [periods, withData] = await Promise.all([
     repo.loadPeriods(db, orgId, requestId),
     repo.loadPeriodsWithData(db, orgId, requestId),
   ]);
+  const available = periods.filter((p) => withData.has(p.id));
+  if (range) {
+    const months = monthsInRange(available, range);
+    const end = months[months.length - 1];
+    if (end) {
+      const before = previousMonths(available, months);
+      const prevEnd = before?.[before.length - 1];
+      return {
+        period: { ...end, label: rangeLabel(range), range: { from: range.from, to: range.to } },
+        previous: before && prevEnd ? { ...prevEnd, label: monthsLabel(before) } : null,
+        periods: available,
+        range: { ...range, months, previousMonths: before },
+      };
+    }
+    // No month with figures in the range: open on the usual month rather than an empty page.
+  }
   const period = resolvePeriod(periods, withData, requested);
   if (!period) return null;
   return {
     period,
     previous: previousPeriodOf(periods, withData, period),
-    periods: periods.filter((p) => withData.has(p.id)),
+    periods: available,
+    range: null,
   };
+}
+
+/** The query string that keeps a page's scope on a link to another page: `period=…` or `from=…&to=…`. */
+export function scopeQuery(scope: PeriodScope): string {
+  return scope.range
+    ? new URLSearchParams({ from: scope.range.from, to: scope.range.to }).toString()
+    : new URLSearchParams({ period: scope.period.id }).toString();
+}
+
+/**
+ * Every figure the page's scope covers: one month's snapshots as stored, or — for a range — the
+ * months rolled up under the registry's rules (`domain/range.ts`), with the range's own change
+ * column against the months just before. Breakdown rows (spending by category, revenue by customer)
+ * are included, so `scopeDimensioned` reads the same roll-up. Memoised per scope for one request.
+ */
+const scopeCache = new WeakMap<PeriodScope, Promise<SnapshotRow[]>>();
+
+export function scopeSnapshots(db: Db, orgId: string, scope: PeriodScope, requestId?: string): Promise<SnapshotRow[]> {
+  const range = scope.range;
+  if (!range) return repo.loadPeriodSnapshots(db, orgId, scope.period.id, requestId);
+  const cached = scopeCache.get(scope);
+  if (cached) return cached;
+  const load = async () => {
+    const monthRows = (months: readonly PeriodLabel[]) =>
+      Promise.all(months.map((m) => repo.loadPeriodSnapshots(db, orgId, m.id, requestId)));
+    const [now, before] = await Promise.all([
+      monthRows(range.months),
+      range.previousMonths ? monthRows(range.previousMonths) : Promise.resolve(null),
+    ]);
+    const rolled = rollUpSnapshots(now);
+    return before ? [...rolled, ...rangeVariances(rolled, rollUpSnapshots(before))] : rolled;
+  };
+  const promise = load();
+  scopeCache.set(scope, promise);
+  return promise;
+}
+
+/** One breakdown (`expense_by_category`, `customer_revenue`, …) for the page's scope. */
+export async function scopeDimensioned(
+  db: Db, orgId: string, metricKey: string, scope: PeriodScope, requestId?: string,
+): Promise<SnapshotRow[]> {
+  if (!scope.range) return repo.loadDimensioned(db, orgId, metricKey, [scope.period.id], requestId);
+  return (await scopeSnapshots(db, orgId, scope, requestId))
+    .filter((r) => r.metricKey === metricKey && r.dimensionType !== 'none');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -301,7 +379,7 @@ const INDEX_PAGES = [
 export async function loadMoneyIndex(
   db: Db, orgId: string, orgSlug: string, scope: PeriodScope, requestId?: string,
 ): Promise<MoneyIndexView> {
-  const snapshots = await repo.loadPeriodSnapshots(db, orgId, scope.period.id, requestId);
+  const snapshots = await scopeSnapshots(db, orgId, scope, requestId);
   const byKey = index(snapshots);
   const options: FigureOptions = {
     orgSlug,
@@ -354,8 +432,8 @@ export async function loadProfitAndLoss(
   db: Db, orgId: string, orgSlug: string, scope: PeriodScope, requestId?: string,
 ): Promise<ProfitAndLossView> {
   const [snapshots, categories] = await Promise.all([
-    repo.loadPeriodSnapshots(db, orgId, scope.period.id, requestId),
-    repo.loadDimensioned(db, orgId, 'expense_by_category', [scope.period.id], requestId),
+    scopeSnapshots(db, orgId, scope, requestId),
+    scopeDimensioned(db, orgId, 'expense_by_category', scope, requestId),
   ]);
   const byKey = index(snapshots);
   const byDimension = new Map(
@@ -464,7 +542,7 @@ export async function loadCash(
   db: Db, orgId: string, orgSlug: string, scope: PeriodScope, requestId?: string,
 ): Promise<CashView> {
   const [snapshots, bankAccounts] = await Promise.all([
-    repo.loadPeriodSnapshots(db, orgId, scope.period.id, requestId),
+    scopeSnapshots(db, orgId, scope, requestId),
     listBankAccounts(db, orgId, requestId),
   ]);
   const byKey = index(snapshots);
@@ -499,7 +577,7 @@ export interface BalanceSheetView {
 export async function loadBalanceSheet(
   db: Db, orgId: string, orgSlug: string, scope: PeriodScope, requestId?: string,
 ): Promise<BalanceSheetView> {
-  const snapshots = await repo.loadPeriodSnapshots(db, orgId, scope.period.id, requestId);
+  const snapshots = await scopeSnapshots(db, orgId, scope, requestId);
   const byKey = index(snapshots);
   const options = { orgSlug, comparisonLabel: scope.previous?.label ?? 'the previous month' };
   const unmarked = byKey.get('loans_unmarked')?.value ?? null;
@@ -607,11 +685,11 @@ export async function loadBanking(
   requestId?: string,
 ): Promise<BankingView> {
   const [snapshots, bankAccounts, accounts, transactions] = await Promise.all([
-    repo.loadPeriodSnapshots(db, orgId, scope.period.id, requestId),
+    scopeSnapshots(db, orgId, scope, requestId),
     listBankAccounts(db, orgId, requestId),
     listAccounts(db, orgId, requestId),
     listBankTransactions(
-      db, orgId, { periodId: scope.period.id },
+      db, orgId, scope.range ? { dateFrom: scope.range.from, dateTo: scope.range.to } : { periodId: scope.period.id },
       { limit: TRANSACTION_PAGE_SIZE, offset: 0 }, requestId,
     ),
   ]);
@@ -738,7 +816,7 @@ export async function loadLedgerBook(
 ): Promise<LedgerBookView> {
   const spec = BOOKS[book];
   const [snapshots, invoices, counterparties] = await Promise.all([
-    repo.loadPeriodSnapshots(db, orgId, scope.period.id, requestId),
+    scopeSnapshots(db, orgId, scope, requestId),
     listInvoices(
       db, orgId, { invoiceType: spec.invoiceType, openOnly: true },
       { limit: INVOICE_PAGE_SIZE, offset: 0 }, requestId,
@@ -785,9 +863,9 @@ export async function loadCustomers(
   db: Db, orgId: string, orgSlug: string, scope: PeriodScope, requestId?: string,
 ): Promise<CustomersView> {
   const [snapshots, revenue, shares, counterparties] = await Promise.all([
-    repo.loadPeriodSnapshots(db, orgId, scope.period.id, requestId),
-    repo.loadDimensioned(db, orgId, 'customer_revenue', [scope.period.id], requestId),
-    repo.loadDimensioned(db, orgId, 'customer_revenue_share', [scope.period.id], requestId),
+    scopeSnapshots(db, orgId, scope, requestId),
+    scopeDimensioned(db, orgId, 'customer_revenue', scope, requestId),
+    scopeDimensioned(db, orgId, 'customer_revenue_share', scope, requestId),
     listCounterparties(db, orgId, { limit: 200, offset: 0 }, requestId),
   ]);
 
@@ -867,7 +945,7 @@ export async function loadCustomerDetail(
   const window = scope.periods.slice(0, CUSTOMER_TREND_MONTHS);
   const [revenueRows, shareRows, invoices] = await Promise.all([
     repo.loadDimensioned(db, orgId, 'customer_revenue', window.map((p) => p.id), requestId),
-    repo.loadDimensioned(db, orgId, 'customer_revenue_share', [scope.period.id], requestId),
+    scopeDimensioned(db, orgId, 'customer_revenue_share', scope, requestId),
     listInvoices(
       db, orgId, { invoiceType: 'sales' },
       { limit: INVOICE_PAGE_SIZE, offset: 0 }, requestId,

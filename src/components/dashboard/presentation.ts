@@ -103,6 +103,9 @@ export interface PeriodOptionInput {
   readonly id: string;
   readonly label: string;
   readonly isComplete: boolean;
+  /** The month's first and last day, when known: the date range calendar's limits. */
+  readonly periodStart?: string;
+  readonly periodEnd?: string;
 }
 
 export interface PeriodOptionView {

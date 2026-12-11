@@ -87,6 +87,9 @@ export {
   loadMoneyIndex,
   loadPeriodScope,
   loadProfitAndLoss,
+  scopeDimensioned,
+  scopeQuery,
+  scopeSnapshots,
   previousPeriodOf,
   resolvePeriod,
   sortAccountsForMapping,
@@ -114,6 +117,7 @@ export {
   type MoneyLink,
   type PeriodScope,
   type ProfitAndLossView,
+  type ScopeRange,
   type TransactionView,
 } from './services/money';
 
@@ -194,3 +198,7 @@ export {
   type ProductsView,
   type SalesView,
 } from './services/commercial';
+export {
+  isoDateOrNull, monthsInRange, monthsLabel, parseDateRange, previousMonths, rangeLabel, rangeVariances, rollUpSnapshots,
+  type DateRange,
+} from './domain/range';
