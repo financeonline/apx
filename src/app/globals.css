@@ -304,3 +304,54 @@
     opacity: 0.55;
   }
 }
+
+/*
+ * ADR-195: a clicked sidebar item or section tab (`LinkPending`). A thin bar runs along the bottom of
+ * the link while the next page is on its way, and the page being left dims a little, after a short
+ * delay so a quick navigation does not flicker.
+ */
+.link-pending {
+  position: absolute;
+  left: 0.75rem;
+  right: 0.75rem;
+  bottom: 0.25rem;
+  height: 3px;
+  border-radius: 9999px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.link-pending::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  border-radius: inherit;
+  background-image: var(--brand-gradient);
+  animation: link-pending-run 0.9s ease-in-out infinite;
+}
+.link-pending[data-pending='true'] {
+  opacity: 1;
+  background-color: rgb(255 45 85 / 0.18);
+}
+@keyframes link-pending-run {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(225%); }
+}
+html.nav-pending {
+  cursor: progress;
+}
+html.nav-pending main {
+  opacity: 0.55;
+  transition: opacity 0.2s ease 0.15s;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* No running bar: the whole bar shows, still. */
+  .link-pending::after {
+    width: 100%;
+    animation: none;
+  }
+  html.nav-pending main {
+    transition: none;
+  }
+}

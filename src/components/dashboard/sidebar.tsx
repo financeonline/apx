@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { LinkPending } from './link-pending';
 import { usePathname } from 'next/navigation';
 import {
   Activity, ArrowLeftRight, Bell, Briefcase, Building2, ChartColumn, CircleUser, Database, FileText, FileUp,
@@ -57,7 +58,7 @@ function Item({ link, current }: { link: SidebarLink; current: boolean }) {
       href={link.href}
       title={link.hint}
       aria-current={current ? 'page' : undefined}
-      className={`flex items-center gap-3 rounded-xl px-3 py-2 text-[0.9375rem] transition-colors ${
+      className={`relative flex items-center gap-3 rounded-xl px-3 py-2 text-[0.9375rem] transition-colors ${
         current
           ? 'bg-accent bg-brand-gradient font-semibold text-on-accent shadow-[0_10px_24px_-12px_rgb(255_45_85/0.7)]'
           : 'text-ink hover:bg-accent-soft hover:text-accent'
@@ -73,6 +74,7 @@ function Item({ link, current }: { link: SidebarLink; current: boolean }) {
           <span className="sr-only"> ({link.count.srText})</span>
         </>
       ) : null}
+      <LinkPending />
     </Link>
   );
 }

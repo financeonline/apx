@@ -44,33 +44,42 @@ export default async function OrgLayout({
     throw error;
   }
 
-  // CD-13: every super-admin view of tenant data is recorded, and the organisation's owner can see
-  // it in their own audit log.
-  if (isSuperAdmin(ctx) && ctx.orgId) {
-    await recordAccessEvent(
-      { userId: ctx.userId, requestId: ctx.requestId },
-      {
-        organizationId: ctx.orgId,
-        action: 'org.data_viewed',
-        targetTable: 'organizations',
-        targetId: ctx.orgId,
-        metadata: { route: `/app/${orgSlug}` },
-      },
-    );
-  }
-
   const suspended = ctx.organizationStatus === 'suspended';
   const pendingDeletion = ctx.organizationStatus === 'pending_deletion';
   const showSettings = can(ctx, 'settings.manage');
-  // ADR-144: the inbox — personal, so anyone with the overview reads their own (ADR-172 follow-up: a
-  // 3rd party reads the answer to their own access request there). Not for a suspended organisation,
-  // which keeps only the frozen Home (ADR-044.4).
-  const unread = can(ctx, 'dashboard.view') && !suspended ? await unreadCount(ctx) : null;
+
+  /*
+   * ADR-195: the shell's four reads go out together, not one after another — each is a round trip to
+   * the database, and they do not depend on one another. The shell is still sent only once all four
+   * are back, so the CD-13 record below is written before any tenant data is shown, as before.
+   */
+  const [, unread, showFunding, profileRows] = await Promise.all([
+    // CD-13: every super-admin view of tenant data is recorded, and the organisation's owner can see
+    // it in their own audit log.
+    isSuperAdmin(ctx) && ctx.orgId
+      ? recordAccessEvent(
+          { userId: ctx.userId, requestId: ctx.requestId },
+          {
+            organizationId: ctx.orgId,
+            action: 'org.data_viewed',
+            targetTable: 'organizations',
+            targetId: ctx.orgId,
+            metadata: { route: `/app/${orgSlug}` },
+          },
+        )
+      : null,
+    // ADR-144: the inbox — personal, so anyone with the overview reads their own (ADR-172 follow-up: a
+    // 3rd party reads the answer to their own access request there). Not for a suspended organisation,
+    // which keeps only the frozen Home (ADR-044.4).
+    can(ctx, 'dashboard.view') && !suspended ? unreadCount(ctx) : null,
+    // Phase 16 (U-5): the Funding link exists only while the flag is on, for those with `reports.view`.
+    can(ctx, 'reports.view') ? fundingEnabled(ctx) : false,
+    // The reference's sidebar names the signed-in person (their own profile row; ADR-155).
+    callApi<Array<{ full_name: string | null; email: string }>>(ctx.db, 'my_profile', {}, ctx.requestId),
+  ]);
   // ADR-172: "Your access" and "Request more information", for members who may ask (never an owner,
   // never APX staff, never a suspended organisation — `mayRequestAccess`).
   const mayAsk = mayRequestAccess(ctx.effectiveRole);
-  // Phase 16 (U-5): the Funding link exists only while the flag is on, for those with `reports.view`.
-  const showFunding = can(ctx, 'reports.view') && await fundingEnabled(ctx);
   // ADR-170: Marketing, for `reports.view`, unless the super admin switched it off (ADR-158).
   const showMarketing = can(ctx, 'reports.view') && marketingEnabled(ctx);
   // ADR-171: Investment, gated as Marketing is.
@@ -108,8 +117,7 @@ export default async function OrgLayout({
       ],
     },
   ];
-  // The reference's sidebar names the signed-in person (their own profile row; ADR-155).
-  const profile = (await callApi<Array<{ full_name: string | null; email: string }>>(ctx.db, 'my_profile', {}, ctx.requestId))?.[0];
+  const profile = profileRows?.[0];
   const user = {
     name: profile?.full_name?.trim() || profile?.email || 'Your account',
     role: ROLE_LABELS[ctx.effectiveRole],

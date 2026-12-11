@@ -8,7 +8,7 @@ import { globalRow, newId, nowIso, orgCollection, orgRow, overrideId, uniqueGuar
 import { runTx } from '../tx';
 import { readerOf, uidOf, type Db, type Reader } from '../types';
 import {
-  SWITCHABLE_PERMISSIONS, accessibleOrgRoles, actorTypeOf, effectivePermission, hasPermission, hasPermissionOf,
+  SWITCHABLE_PERMISSIONS, accessibleOrgRoles, actorTypeOf, hasPermission, hasPermissionOf,
   isSuperAdmin, orgRoleOf, overridableRole, requireOrg, requirePermission, requireSuperAdmin, switchedRole,
 } from '../app/access';
 import { prepareAudit, type PreparedAudit } from '../app/audit';
@@ -464,10 +464,15 @@ const my_access: DbFunction = async (db, args) => {
     .map((d) => ({ permission: String(d.get('permission')), granted: d.get('granted') === true }))
     .sort(byPermission);
   const candidates = sortedSet([...(ROLE_MATRIX[role as GrantedRole] ?? []), ...SWITCHABLE_PERMISSIONS]);
-  const permissions: string[] = [];
-  for (const p of candidates) {
-    if (await effectivePermission(db.fs, uid, orgId, role, p as Permission)) permissions.push(p);
-  }
+  /*
+   * `app.effective_permission` for every candidate, from the switches read above: a switch wins, else
+   * the role's row of the matrix. The query above already holds every switch of this person here (the
+   * rows are keyed `{user_id}__{permission}`), so reading each one again — one round trip per
+   * permission, one after another — only made every page slower (ADR-195).
+   */
+  const switched = new Map(overrides.map((o) => [o.permission, o.granted]));
+  const permissions = candidates.filter((p) =>
+    takes && switched.has(p) ? switched.get(p) === true : (ROLE_MATRIX[role as GrantedRole]?.has(p as Permission) ?? false));
   const departments = analyst ? analystDeps
     : membership && membership.status === 'active' && Array.isArray(membership.departments)
       ? (membership.departments as string[]) : null;
